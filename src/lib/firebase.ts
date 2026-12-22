@@ -78,11 +78,24 @@ export function extractFriendlyErrorMessage(error: unknown): string {
   if (raw.includes('Missing or insufficient permissions') || raw.includes('permission-denied')) {
     return 'لا تملك صلاحية التعديل. تأكد من تسجيل الدخول بحساب الإدارة المعتمد.';
   }
-  if (raw.includes('popup-closed-by-user')) {
+  if (raw.includes('unauthorized-domain')) {
+    return 'هذا الرابط غير مضاف في إعدادات Firebase (Authorized domains). أضف safir-visa.vercel.app ثم أعد المحاولة.';
+  }
+  if (raw.includes('popup-blocked')) {
+    return 'المتصفح منع نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة (Pop-ups) أو افتح الرابط في Chrome / Safari.';
+  }
+  if (raw.includes('operation-not-allowed')) {
+    return 'تسجيل الدخول بـ Google غير مفعّل في إعدادات Firebase Authentication.';
+  }
+  if (raw.includes('popup-closed-by-user') || raw.includes('cancelled-popup-request')) {
     return 'تم إغلاق نافذة تسجيل الدخول قبل إكمال العملية.';
   }
   if (raw.includes('network-request-failed') || raw.includes('offline')) {
     return 'تعذّر الاتصال بالإنترنت. يرجى التحقق من الشبكة والمحاولة مرة أخرى.';
+  }
+  const codeMatch = raw.match(/auth\/[a-z0-9-]+/i);
+  if (codeMatch) {
+    return `تعذّر تسجيل الدخول (${codeMatch[0]}). يرجى المحاولة مرة أخرى.`;
   }
   return 'حدث خطأ أثناء تنفيذ العملية. يرجى المحاولة مرة أخرى.';
 }

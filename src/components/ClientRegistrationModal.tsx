@@ -1,31 +1,21 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Building2, UserCheck, X } from 'lucide-react';
-import {
-  FIELD_LIMITS,
-  type ClientAccountType,
-  type ClientProfile,
-} from '../lib/constants';
+import { X } from 'lucide-react';
+import { FIELD_LIMITS, type ClientProfile } from '../lib/constants';
 
 interface ClientRegistrationModalProps {
   open: boolean;
   defaultDisplayName: string;
   email: string;
-  initialAccountType: ClientAccountType;
   existingProfile: ClientProfile | null;
   saving: boolean;
-  onClose?: () => void;
-  onSubmit: (data: {
-    companyName: string;
-    phone: string;
-    accountType: ClientAccountType;
-  }) => Promise<void>;
+  onClose: () => void;
+  onSubmit: (data: { companyName: string; phone: string }) => Promise<void>;
 }
 
 export function ClientRegistrationModal({
   open,
   defaultDisplayName,
   email,
-  initialAccountType,
   existingProfile,
   saving,
   onClose,
@@ -33,22 +23,14 @@ export function ClientRegistrationModal({
 }: ClientRegistrationModalProps) {
   const [companyName, setCompanyName] = useState('');
   const [phone, setPhone] = useState('');
-  const [accountType, setAccountType] = useState<ClientAccountType>(initialAccountType);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setError('');
-    if (existingProfile) {
-      setCompanyName(existingProfile.companyName);
-      setPhone(existingProfile.phone);
-      setAccountType(existingProfile.accountType);
-    } else {
-      setCompanyName(defaultDisplayName);
-      setPhone('');
-      setAccountType(initialAccountType);
-    }
-  }, [open, existingProfile, defaultDisplayName, initialAccountType]);
+    setCompanyName(existingProfile?.companyName || defaultDisplayName || '');
+    setPhone(existingProfile?.phone || '');
+  }, [open, existingProfile, defaultDisplayName]);
 
   if (!open) return null;
 
@@ -56,14 +38,13 @@ export function ClientRegistrationModal({
     e.preventDefault();
     const cleanedName = companyName.trim().slice(0, FIELD_LIMITS.companyName);
     if (!cleanedName) {
-      setError('يرجى كتابة اسم الشركة أو اسمك الكامل.');
+      setError('يرجى كتابة اسمك أو اسم شركتك.');
       return;
     }
     setError('');
     await onSubmit({
       companyName: cleanedName,
       phone: phone.trim().slice(0, FIELD_LIMITS.phone),
-      accountType,
     });
   };
 
@@ -76,28 +57,29 @@ export function ClientRegistrationModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="client-reg-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
     >
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-700 dark:bg-[#101c30]">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h2 id="client-reg-title" className="font-display text-lg font-bold text-[#082653] dark:text-white">
-              {existingProfile ? 'تحديث بيانات حسابك' : 'إكمال تسجيل حسابك'}
+              معلومات حسابك (اختياري)
             </h2>
             <p className="mt-1 text-xs leading-6 text-slate-500 dark:text-slate-400">
-              تظهر الأسعار الخاصة بك بعد موافقة إدارة سفير بغداد على حسابك.
+              تم تسجيل دخولك بنجاح. اكتب اسمك أو اسم شركتك حتى الإدارة تتعرف عليك وتفعّل الأسعار الخاصة بحسابك.
             </p>
           </div>
-          {onClose && existingProfile ? (
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              aria-label="إغلاق"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="إغلاق"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -112,40 +94,8 @@ export function ClientRegistrationModal({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              نوع الحساب المطلوب
-            </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setAccountType('company')}
-                className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition ${
-                  accountType === 'company'
-                    ? 'border-[var(--brand-primary)] bg-slate-50 text-[#082653] dark:border-sky-400 dark:bg-slate-800 dark:text-white'
-                    : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <Building2 className="h-5 w-5" />
-                <span>شركة سياحية</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAccountType('traveler')}
-                className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border p-3 text-xs font-semibold transition ${
-                  accountType === 'traveler'
-                    ? 'border-[var(--brand-primary)] bg-slate-50 text-[#082653] dark:border-sky-400 dark:bg-slate-800 dark:text-white'
-                    : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <UserCheck className="h-5 w-5" />
-                <span>مسافر</span>
-              </button>
-            </div>
-          </div>
-
-          <div>
             <label htmlFor="client-company-name" className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              {accountType === 'company' ? 'اسم الشركة *' : 'الاسم الكامل *'}
+              الاسم أو اسم الشركة *
             </label>
             <input
               id="client-company-name"
@@ -153,14 +103,14 @@ export function ClientRegistrationModal({
               maxLength={FIELD_LIMITS.companyName}
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
-              placeholder={accountType === 'company' ? 'مثال: شركة النخيل للسفر والسياحة' : 'مثال: علي محمد'}
+              placeholder="مثال: شركة النخيل للسفر أو علي محمد"
               className={inputClass}
             />
           </div>
 
           <div>
             <label htmlFor="client-phone" className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              رقم الهاتف / واتساب (للتأكيد)
+              رقم الهاتف / واتساب (اختياري)
             </label>
             <input
               id="client-phone"
@@ -173,13 +123,23 @@ export function ClientRegistrationModal({
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="brand-primary-bg w-full cursor-pointer rounded-xl py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
-          >
-            {saving ? 'جاري الإرسال...' : existingProfile ? 'حفظ التعديلات' : 'إرسال طلب الموافقة'}
-          </button>
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="flex-1 cursor-pointer rounded-xl border border-slate-200 bg-white py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              تخطي الآن
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="brand-primary-bg flex-1 cursor-pointer rounded-xl py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+            >
+              {saving ? 'جاري الحفظ...' : 'حفظ البيانات'}
+            </button>
+          </div>
         </form>
       </div>
     </div>

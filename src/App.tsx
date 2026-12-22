@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -49,7 +49,6 @@ import {
   saveStoredTheme,
   splitVisaPayload,
   type BrandingSettings,
-  type ClientAccountType,
   type ClientProfile,
   type ClientRole,
   type EffectiveRole,
@@ -126,16 +125,8 @@ export default function App() {
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
-
-  // Detect invite link hint (?type=company or ?type=traveler)
-  const initialInviteType: ClientAccountType = useMemo(() => {
-    try {
-      const param = new URLSearchParams(window.location.search).get('type');
-      return param === 'traveler' ? 'traveler' : 'company';
-    } catch {
-      return 'company';
-    }
-  }, []);
+  const autoCreatedUidRef = useRef<string | null>(null);
+  const promptedUidRef = useRef<string | null>(null);
 
   const showToast = (message: string, kind: 'success' | 'error' = 'success') => {
     setToast({ message, kind });
@@ -226,6 +217,40 @@ export default function App() {
       (snap) => {
         if (!snap.exists()) {
           setClientProfile(null);
+          if (user.email && autoCreatedUidRef.current !== user.uid) {
+            autoCreatedUidRef.current = user.uid;
+            const fallbackName = String(
+              user.displayName || user.email.split('@')[0] || 'عميل جديد'
+            )
+              .trim()
+              .slice(0, FIELD_LIMITS.companyName);
+            setDoc(doc(db, 'users', user.uid), {
+              uid: user.uid,
+              email: user.email,
+              displayName: String(user.displayName ?? '').slice(0, FIELD_LIMITS.displayName),
+              companyName: fallbackName,
+              phone: '',
+              accountType: 'traveler',
+              role: 'pending',
+              commissionNote: '',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+              .then(() => {
+                if (promptedUidRef.current !== user.uid) {
+                  promptedUidRef.current = user.uid;
+                  setEditingProfileModal(true);
+                }
+              })
+              .catch((err) => {
+                autoCreatedUidRef.current = null;
+                try {
+                  handleFirestoreError(err, OperationType.CREATE, userPath);
+                } catch {
+                  // Structured error logged
+                }
+              });
+          }
         } else {
           const data = snap.data();
           setClientProfile({
@@ -582,7 +607,6 @@ export default function App() {
   const handleSubmitClientProfile = async (payload: {
     companyName: string;
     phone: string;
-    accountType: ClientAccountType;
   }) => {
     const current = auth.currentUser;
     if (!current || !current.emailVerified || !current.email) {
@@ -597,10 +621,9 @@ export default function App() {
         await updateDoc(docRef, {
           companyName: payload.companyName,
           phone: payload.phone,
-          accountType: payload.accountType,
           updatedAt: serverTimestamp(),
         });
-        showToast('تم تحديث بيانات حسابك.');
+        showToast('تم حفظ بياناتك بنجاح.');
       } else {
         await setDoc(docRef, {
           uid: current.uid,
@@ -608,13 +631,13 @@ export default function App() {
           displayName: String(current.displayName ?? '').slice(0, FIELD_LIMITS.displayName),
           companyName: payload.companyName,
           phone: payload.phone,
-          accountType: payload.accountType,
+          accountType: 'traveler',
           role: 'pending',
           commissionNote: '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        showToast('تم إرسال طلبك للإدارة. ستظهر الأسعار فور الموافقة.');
+        showToast('تم إرسال طلبك للإدارة. ستظهر الأسعار فور تحديد نوع حسابك.');
       }
       setEditingProfileModal(false);
     } catch (error) {
@@ -961,17 +984,20 @@ export default function App() {
   };
 
   const handleCopyRoleLink = async (audience: 'company' | 'traveler') => {
-    const url = new URL(window.location.origin + window.location.pathname);
-    url.searchParams.set('type', audience);
+    const appUrl = `${window.location.origin}/`;
+    const msg =
+      audience === 'company'
+        ? `مرحباً، يمكنك الاطلاع على أسعار الفيزا الخاصة بالشركات عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nيرجى تسجيل الدخول بحساب Google لإتاحة أسعار الشركات لك.`
+        : `مرحباً، يمكنك الاطلاع على تفاصيل وأسعار الفيزا عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nيرجى تسجيل الدخول بحساب Google لتفعيل حسابك.`;
     try {
-      await navigator.clipboard.writeText(url.toString());
+      await navigator.clipboard.writeText(msg);
       showToast(
         audience === 'company'
-          ? 'تم نسخ رابط الشركات — يطلب من الشركة تسجيل اسمها وانتظار موافقتك.'
-          : 'تم نسخ رابط المسافرين — يطلب من المسافر تسجيل اسمه وانتظار موافقتك.'
+          ? 'تم نسخ رسالة الدعوة للشركات مع رابط التطبيق.'
+          : 'تم نسخ رسالة الدعوة للمسافرين مع رابط التطبيق.'
       );
     } catch {
-      showToast('تعذّر نسخ الرابط تلقائياً.', 'error');
+      showToast('تعذّر النسخ التلقائي.', 'error');
     }
   };
 
@@ -1115,9 +1141,6 @@ export default function App() {
     setSettingsTab(tab);
     setSettingsOpen(true);
   };
-
-  const needsClientRegistration =
-    authReady && profileLoaded && Boolean(user) && !isAdmin && !clientProfile;
 
   const activeLogoSrc = branding.logoDataUrl || DEFAULT_LOGO_PATH;
   const accentBtnTextColor = getContrastingTextColor(branding.accentColor);
@@ -1741,10 +1764,9 @@ export default function App() {
 
       {/* Modals */}
       <ClientRegistrationModal
-        open={needsClientRegistration || editingProfileModal}
+        open={editingProfileModal && Boolean(user) && !isAdmin}
         defaultDisplayName={user?.displayName || ''}
         email={user?.email || ''}
-        initialAccountType={initialInviteType}
         existingProfile={clientProfile}
         saving={savingProfile}
         onClose={() => setEditingProfileModal(false)}
