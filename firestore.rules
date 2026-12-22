@@ -1,0 +1,370 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Primitives ----------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        (request.auth.token.email is string && request.auth.token.email.lower() == 'info@safirbaghdad.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function hasUserProfile() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isApprovedCompany() {
+      return isVerifiedUser() && hasUserProfile() && userRole() == 'company';
+    }
+
+    function isApprovedTraveler() {
+      return isVerifiedUser() && hasUserProfile() && userRole() == 'traveler';
+    }
+
+    function isBoundedStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidLogoUrl(val) {
+      return val is string && val.size() <= 250000 && (
+        val.size() == 0 ||
+        val.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+      );
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidPublicVisa(data) {
+      return data.keys().hasAll([
+        'name',
+        'country',
+        'processing',
+        'validity',
+        'stay',
+        'approval',
+        'requirements',
+        'notes',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'name',
+        'country',
+        'processing',
+        'validity',
+        'stay',
+        'approval',
+        'requirements',
+        'notes',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isBoundedStr(data.name, 1, 140) &&
+      isBoundedStr(data.country, 0, 120) &&
+      isBoundedStr(data.processing, 0, 140) &&
+      isBoundedStr(data.validity, 0, 140) &&
+      isBoundedStr(data.stay, 0, 140) &&
+      isBoundedStr(data.approval, 0, 140) &&
+      isBoundedStr(data.requirements, 0, 4000) &&
+      isBoundedStr(data.notes, 0, 2000) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAdminPrice(data) {
+      return data.keys().hasAll(['settlement', 'traveler', 'companies', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['settlement', 'traveler', 'companies', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.settlement, 0, 80) &&
+      isBoundedStr(data.traveler, 0, 80) &&
+      isBoundedStr(data.companies, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCompanyPrice(data) {
+      return data.keys().hasAll(['companies', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['companies', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.companies, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTravelerPrice(data) {
+      return data.keys().hasAll(['traveler', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['traveler', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.traveler, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidClientUser(data, uid) {
+      return data.keys().hasAll([
+        'uid',
+        'email',
+        'displayName',
+        'companyName',
+        'phone',
+        'accountType',
+        'role',
+        'commissionNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'email',
+        'displayName',
+        'companyName',
+        'phone',
+        'accountType',
+        'role',
+        'commissionNote',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == uid &&
+      isBoundedStr(data.email, 3, 160) &&
+      isBoundedStr(data.displayName, 0, 120) &&
+      isBoundedStr(data.companyName, 1, 140) &&
+      isBoundedStr(data.phone, 0, 40) &&
+      data.accountType in ['company', 'traveler'] &&
+      data.role in ['pending', 'company', 'traveler', 'blocked'] &&
+      isBoundedStr(data.commissionNote, 0, 240) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBrandingSettings(data) {
+      return data.keys().hasAll([
+        'brandTitle',
+        'brandSubtitle',
+        'logoDataUrl',
+        'primaryColor',
+        'accentColor',
+        'updatedBy',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'brandTitle',
+        'brandSubtitle',
+        'logoDataUrl',
+        'primaryColor',
+        'accentColor',
+        'updatedBy',
+        'updatedAt'
+      ]) &&
+      isBoundedStr(data.brandTitle, 1, 80) &&
+      isBoundedStr(data.brandSubtitle, 0, 160) &&
+      isValidLogoUrl(data.logoDataUrl) &&
+      isHexColor(data.primaryColor) &&
+      isHexColor(data.accentColor) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    // ---------- Connection Probe ----------
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // ---------- Public Visa Catalog (Zero Pricing) ----------
+    match /visas/{visaId} {
+      allow get: if isValidId(visaId);
+      allow list: if request.query.limit <= 200;
+
+      allow create: if isSignedIn()
+        && isValidId(visaId)
+        && isValidPublicVisa(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(visaId)
+        && isValidPublicVisa(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'country',
+          'processing',
+          'validity',
+          'stay',
+          'approval',
+          'requirements',
+          'notes',
+          'updatedBy',
+          'updatedAt',
+          'settlement',
+          'traveler',
+          'companies'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(visaId) && isAdmin();
+    }
+
+    // ---------- Confidential Admin-Only Full Prices (Includes Settlement) ----------
+    match /visas_admin_prices/{visaId} {
+      allow get: if isValidId(visaId) && isAdmin();
+      allow list: if isAdmin() && request.query.limit <= 200;
+
+      allow create, update: if isSignedIn()
+        && isValidId(visaId)
+        && isValidAdminPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(visaId) && isAdmin();
+    }
+
+    // ---------- Company Prices (Approved Companies + Admin) ----------
+    match /visas_company_prices/{visaId} {
+      allow get: if isValidId(visaId) && (isAdmin() || isApprovedCompany());
+      allow list: if (isAdmin() || isApprovedCompany()) && request.query.limit <= 200;
+
+      allow create, update: if isSignedIn()
+        && isValidId(visaId)
+        && isValidCompanyPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(visaId) && isAdmin();
+    }
+
+    // ---------- Traveler Prices (Approved Travelers + Admin) ----------
+    match /visas_traveler_prices/{visaId} {
+      allow get: if isValidId(visaId) && (isAdmin() || isApprovedTraveler());
+      allow list: if (isAdmin() || isApprovedTraveler()) && request.query.limit <= 200;
+
+      allow create, update: if isSignedIn()
+        && isValidId(visaId)
+        && isValidTravelerPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(visaId) && isAdmin();
+    }
+
+    // ---------- Registered Client / Company Profiles (PII-Isolated) ----------
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && request.query.limit <= 200;
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidClientUser(incoming(), uid)
+        && incoming().email == request.auth.token.email
+        && incoming().role == 'pending'
+        && incoming().commissionNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidClientUser(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'companyName',
+            'phone',
+            'accountType',
+            'role',
+            'commissionNote',
+            'updatedAt'
+          ])) ||
+          (isVerifiedUser()
+            && request.auth.uid == uid
+            && incoming().role == existing().role
+            && incoming().commissionNote == existing().commissionNote
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'companyName',
+              'phone',
+              'accountType',
+              'updatedAt'
+            ]))
+        );
+
+      allow delete: if isSignedIn() && isValidId(uid) && isAdmin();
+    }
+
+    // ---------- Global Branding Settings (singleton doc) ----------
+    match /settings/branding {
+      allow get: if true;
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidBrandingSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidBrandingSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'brandTitle',
+          'brandSubtitle',
+          'logoDataUrl',
+          'primaryColor',
+          'accentColor',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if false;
+    }
+
+    // ---------- Trusted Admin Registry ----------
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

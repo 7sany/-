@@ -1,0 +1,6 @@
+{
+  "name": "Safir Visa AI | سفير بغداد",
+  "description": "نظام إدارة ومشاركة معلومات وأسعار الفيزا لشركة سفير بغداد للسفر والسياحة مع مزامنة سحابية فورية وإعدادات الهوية والثيم.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

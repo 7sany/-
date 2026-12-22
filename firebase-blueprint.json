@@ -1,0 +1,300 @@
+{
+  "entities": {
+    "VisaPublic": {
+      "title": "VisaPublic",
+      "description": "Publicly readable visa destination details and requirements with zero pricing fields.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "processing": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "validity": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "stay": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "approval": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "requirements": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "country",
+        "processing",
+        "validity",
+        "stay",
+        "approval",
+        "requirements",
+        "notes",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VisaAdminPrice": {
+      "title": "VisaAdminPrice",
+      "description": "Confidential full pricing record accessible strictly to verified admins.",
+      "type": "object",
+      "properties": {
+        "settlement": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "traveler": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "companies": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["settlement", "traveler", "companies", "updatedBy", "updatedAt"]
+    },
+    "VisaCompanyPrice": {
+      "title": "VisaCompanyPrice",
+      "description": "B2B agency price readable strictly by verified admins and admin-approved company accounts.",
+      "type": "object",
+      "properties": {
+        "companies": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["companies", "updatedBy", "updatedAt"]
+    },
+    "VisaTravelerPrice": {
+      "title": "VisaTravelerPrice",
+      "description": "Retail traveler price readable strictly by verified admins and admin-approved traveler accounts.",
+      "type": "object",
+      "properties": {
+        "traveler": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["traveler", "updatedBy", "updatedAt"]
+    },
+    "ClientUser": {
+      "title": "ClientUser",
+      "description": "Registered client/company profile for admin approval and role assignment (PII-isolated).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["company", "traveler"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["pending", "company", "traveler", "blocked"]
+        },
+        "commissionNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "companyName",
+        "phone",
+        "accountType",
+        "role",
+        "commissionNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BrandingSettings": {
+      "title": "BrandingSettings",
+      "description": "Global visual identity configuration (brand title, subtitle, logo, colors) synced across all viewers.",
+      "type": "object",
+      "properties": {
+        "brandTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "brandSubtitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "logoDataUrl": {
+          "type": "string",
+          "maxLength": 250000
+        },
+        "primaryColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "accentColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "minLength": 7,
+          "maxLength": 7
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "brandTitle",
+        "brandSubtitle",
+        "logoDataUrl",
+        "primaryColor",
+        "accentColor",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Read-only registry of additional authorized admin UIDs.",
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/visas/{visaId}": {
+      "schema": { "$ref": "#/entities/VisaPublic" },
+      "description": "Publicly readable visa info without pricing."
+    },
+    "/visas_admin_prices/{visaId}": {
+      "schema": { "$ref": "#/entities/VisaAdminPrice" },
+      "description": "Admin-only settlement, company, and traveler prices."
+    },
+    "/visas_company_prices/{visaId}": {
+      "schema": { "$ref": "#/entities/VisaCompanyPrice" },
+      "description": "Company prices readable by verified admins and approved companies."
+    },
+    "/visas_traveler_prices/{visaId}": {
+      "schema": { "$ref": "#/entities/VisaTravelerPrice" },
+      "description": "Traveler prices readable by verified admins and approved travelers."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/ClientUser" },
+      "description": "Registered client/company accounts awaiting or granted admin approval."
+    },
+    "/settings/branding": {
+      "schema": { "$ref": "#/entities/BrandingSettings" },
+      "description": "Global branding document publicly readable; writable only by verified admins."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin allowlist; read-only by self UID, zero client writes."
+    }
+  }
+}

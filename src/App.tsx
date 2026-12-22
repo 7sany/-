@@ -1,0 +1,1802 @@
+import { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  Building2,
+  Check,
+  Copy,
+  Edit3,
+  Globe,
+  Lock,
+  LogIn,
+  LogOut,
+  Plus,
+  Search,
+  Settings,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import {
+  ADMIN_EMAIL,
+  DEFAULT_BRANDING,
+  DEFAULT_LOGO_PATH,
+  FIELD_LIMITS,
+  HEX_COLOR_REGEX,
+  SAMPLE_VISA_SEED,
+  VALID_LOGO_DATA_URL_REGEX,
+  applyThemeToDocument,
+  darkenHex,
+  formatVisaTextForAudience,
+  getContrastingTextColor,
+  getStoredTheme,
+  sanitizeDocId,
+  sanitizeVisaFields,
+  saveStoredTheme,
+  splitVisaPayload,
+  type BrandingSettings,
+  type ClientAccountType,
+  type ClientProfile,
+  type ClientRole,
+  type EffectiveRole,
+  type ThemeMode,
+  type VisaFields,
+  type VisaRecord,
+} from './lib/constants';
+import {
+  OperationType,
+  auth,
+  db,
+  extractFriendlyErrorMessage,
+  handleFirestoreError,
+  signInAdminWithGoogle,
+  signOutAdmin,
+} from './lib/firebase';
+import { ClientRegistrationModal } from './components/ClientRegistrationModal';
+import { ConfirmModal } from './components/ConfirmModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
+import { VisaFormModal } from './components/VisaFormModal';
+
+interface ToastState {
+  message: string;
+  kind: 'success' | 'error';
+}
+
+interface AdminPriceEntry {
+  settlement: string;
+  traveler: string;
+  companies: string;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [clientProfile, setClientProfile] = useState<ClientProfile | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [editingProfileModal, setEditingProfileModal] = useState(false);
+
+  const [publicVisas, setPublicVisas] = useState<VisaRecord[]>([]);
+  const [adminPrices, setAdminPrices] = useState<Record<string, AdminPriceEntry>>({});
+  const [companyPrices, setCompanyPrices] = useState<Record<string, string>>({});
+  const [travelerPrices, setTravelerPrices] = useState<Record<string, string>>({});
+  const [loadingVisas, setLoadingVisas] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [clients, setClients] = useState<ClientProfile[]>([]);
+  const [loadingClients, setLoadingClients] = useState(false);
+  const [updatingClientUid, setUpdatingClientUid] = useState<string | null>(null);
+
+  const [branding, setBranding] = useState<BrandingSettings>(DEFAULT_BRANDING);
+  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
+
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredTheme());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [visaModalOpen, setVisaModalOpen] = useState(false);
+  const [editingVisa, setEditingVisa] = useState<VisaRecord | null>(null);
+  const [savingVisa, setSavingVisa] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<VisaRecord | null>(null);
+  const [deletingVisa, setDeletingVisa] = useState(false);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance');
+  const [savingBranding, setSavingBranding] = useState(false);
+  const [importingData, setImportingData] = useState(false);
+  const [migratingLegacy, setMigratingLegacy] = useState(false);
+
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  // Detect invite link hint (?type=company or ?type=traveler)
+  const initialInviteType: ClientAccountType = useMemo(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get('type');
+      return param === 'traveler' ? 'traveler' : 'company';
+    } catch {
+      return 'company';
+    }
+  }, []);
+
+  const showToast = (message: string, kind: 'success' | 'error' = 'success') => {
+    setToast({ message, kind });
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  // Apply personal theme mode (light / dark / system)
+  useEffect(() => {
+    applyThemeToDocument(themeMode);
+    saveStoredTheme(themeMode);
+
+    if (themeMode !== 'system') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => applyThemeToDocument('system');
+    media.addEventListener('change', handler);
+    return () => media.removeEventListener('change', handler);
+  }, [themeMode]);
+
+  // Sync brand colors from Firestore settings to CSS variables
+  useEffect(() => {
+    const root = document.documentElement;
+    const primary = HEX_COLOR_REGEX.test(branding.primaryColor)
+      ? branding.primaryColor
+      : DEFAULT_BRANDING.primaryColor;
+    const accent = HEX_COLOR_REGEX.test(branding.accentColor)
+      ? branding.accentColor
+      : DEFAULT_BRANDING.accentColor;
+
+    root.style.setProperty('--brand-primary', primary);
+    root.style.setProperty('--brand-primary-deep', darkenHex(primary, 0.65));
+    root.style.setProperty('--brand-accent', accent);
+    document.title = `${branding.brandTitle || 'Safir Visa AI'} | سفير بغداد`;
+    setLogoLoadFailed(false);
+  }, [branding]);
+
+  // Observe Firebase Auth state & resolve admin privilege
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      setUser(currentUser);
+      setClientProfile(null);
+      setProfileLoaded(false);
+      setAdminPrices({});
+      setCompanyPrices({});
+      setTravelerPrices({});
+      setClients([]);
+
+      if (!currentUser || !currentUser.emailVerified) {
+        setIsAdmin(false);
+        setAuthReady(true);
+        setProfileLoaded(true);
+        return;
+      }
+
+      if (currentUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+        setIsAdmin(true);
+        setAuthReady(true);
+        setProfileLoaded(true);
+        return;
+      }
+
+      try {
+        const adminDoc = await getDoc(doc(db, 'admins', currentUser.uid));
+        setIsAdmin(adminDoc.exists());
+      } catch {
+        setIsAdmin(false);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to signed-in client profile (non-admin)
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || isAdmin) {
+      if (authReady && isAdmin) setProfileLoaded(true);
+      return;
+    }
+
+    const userPath = `users/${user.uid}`;
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', user.uid),
+      (snap) => {
+        if (!snap.exists()) {
+          setClientProfile(null);
+        } else {
+          const data = snap.data();
+          setClientProfile({
+            uid: snap.id,
+            email: String(data.email ?? ''),
+            displayName: String(data.displayName ?? ''),
+            companyName: String(data.companyName ?? ''),
+            phone: String(data.phone ?? ''),
+            accountType: data.accountType === 'traveler' ? 'traveler' : 'company',
+            role:
+              data.role === 'company' || data.role === 'traveler' || data.role === 'blocked'
+                ? data.role
+                : 'pending',
+            commissionNote: String(data.commissionNote ?? ''),
+            createdAt: data.createdAt ?? null,
+            updatedAt: data.updatedAt ?? null,
+          });
+        }
+        setProfileLoaded(true);
+      },
+      (error) => {
+        setProfileLoaded(true);
+        try {
+          handleFirestoreError(error, OperationType.GET, userPath);
+        } catch {
+          // Structured error logged
+        }
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, user, isAdmin]);
+
+  const effectiveRole: EffectiveRole = useMemo(() => {
+    if (!user) return 'guest';
+    if (isAdmin) return 'admin';
+    if (!clientProfile) return 'pending';
+    return clientProfile.role;
+  }, [user, isAdmin, clientProfile]);
+
+  // Live Firestore listener for public visa catalog (NO pricing fields)
+  useEffect(() => {
+    const visasPath = 'visas';
+    const q = query(collection(db, visasPath), limit(200));
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: VisaRecord[] = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data();
+          const hasLegacy =
+            typeof data.settlement === 'string' ||
+            typeof data.traveler === 'string' ||
+            typeof data.companies === 'string';
+          return {
+            id: docSnap.id,
+            name: String(data.name ?? ''),
+            country: String(data.country ?? ''),
+            settlement: typeof data.settlement === 'string' ? data.settlement : '',
+            traveler: typeof data.traveler === 'string' ? data.traveler : '',
+            companies: typeof data.companies === 'string' ? data.companies : '',
+            hasLegacyInlinePrices: hasLegacy,
+            processing: String(data.processing ?? ''),
+            validity: String(data.validity ?? ''),
+            stay: String(data.stay ?? ''),
+            approval: String(data.approval ?? ''),
+            requirements: String(data.requirements ?? ''),
+            notes: String(data.notes ?? ''),
+            updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+            createdAt: data.createdAt ?? null,
+            updatedAt: data.updatedAt ?? null,
+          };
+        });
+
+        items.sort((a, b) => {
+          const aTime = a.updatedAt?.toMillis?.() ?? 0;
+          const bTime = b.updatedAt?.toMillis?.() ?? 0;
+          if (bTime !== aTime) return bTime - aTime;
+          return a.name.localeCompare(b.name, 'ar');
+        });
+
+        setPublicVisas(items);
+        setLoadError('');
+        setLoadingVisas(false);
+      },
+      (error) => {
+        setLoadingVisas(false);
+        setLoadError(extractFriendlyErrorMessage(error));
+        try {
+          handleFirestoreError(error, OperationType.LIST, visasPath);
+        } catch {
+          // Structured error logged
+        }
+      }
+    );
+
+    return unsubscribe;
+  }, []);
+
+  // Role-gated live pricing listeners (physically enforced by Firestore security rules)
+  useEffect(() => {
+    if (!authReady) return;
+
+    if (effectiveRole === 'admin') {
+      const unsub = onSnapshot(
+        query(collection(db, 'visas_admin_prices'), limit(200)),
+        (snap) => {
+          const map: Record<string, AdminPriceEntry> = {};
+          for (const d of snap.docs) {
+            const data = d.data();
+            map[d.id] = {
+              settlement: String(data.settlement ?? ''),
+              traveler: String(data.traveler ?? ''),
+              companies: String(data.companies ?? ''),
+            };
+          }
+          setAdminPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'visas_admin_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    if (effectiveRole === 'company') {
+      const unsub = onSnapshot(
+        query(collection(db, 'visas_company_prices'), limit(200)),
+        (snap) => {
+          const map: Record<string, string> = {};
+          for (const d of snap.docs) {
+            map[d.id] = String(d.data().companies ?? '');
+          }
+          setCompanyPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'visas_company_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    if (effectiveRole === 'traveler') {
+      const unsub = onSnapshot(
+        query(collection(db, 'visas_traveler_prices'), limit(200)),
+        (snap) => {
+          const map: Record<string, string> = {};
+          for (const d of snap.docs) {
+            map[d.id] = String(d.data().traveler ?? '');
+          }
+          setTravelerPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'visas_traveler_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    return undefined;
+  }, [authReady, effectiveRole]);
+
+  // Admin-only live registered clients listener
+  useEffect(() => {
+    if (!authReady || !isAdmin) return;
+    setLoadingClients(true);
+    const unsubscribe = onSnapshot(
+      query(collection(db, 'users'), limit(200)),
+      (snap) => {
+        const list: ClientProfile[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            uid: d.id,
+            email: String(data.email ?? ''),
+            displayName: String(data.displayName ?? ''),
+            companyName: String(data.companyName ?? ''),
+            phone: String(data.phone ?? ''),
+            accountType: data.accountType === 'traveler' ? 'traveler' : 'company',
+            role:
+              data.role === 'company' || data.role === 'traveler' || data.role === 'blocked'
+                ? data.role
+                : 'pending',
+            commissionNote: String(data.commissionNote ?? ''),
+            createdAt: data.createdAt ?? null,
+            updatedAt: data.updatedAt ?? null,
+          };
+        });
+        list.sort((a, b) => {
+          if (a.role === 'pending' && b.role !== 'pending') return -1;
+          if (b.role === 'pending' && a.role !== 'pending') return 1;
+          const aTime = a.createdAt?.toMillis?.() ?? 0;
+          const bTime = b.createdAt?.toMillis?.() ?? 0;
+          return bTime - aTime;
+        });
+        setClients(list);
+        setLoadingClients(false);
+      },
+      (error) => {
+        setLoadingClients(false);
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'users');
+        } catch {
+          // Structured error logged
+        }
+      }
+    );
+    return unsubscribe;
+  }, [authReady, isAdmin]);
+
+  // Live Firestore listener for global branding settings (logo + colors)
+  useEffect(() => {
+    const brandingPath = 'settings/branding';
+    const unsubscribe = onSnapshot(
+      doc(db, 'settings', 'branding'),
+      (snap) => {
+        if (!snap.exists()) {
+          setBranding(DEFAULT_BRANDING);
+          return;
+        }
+        const data = snap.data();
+        setBranding({
+          brandTitle: String(data.brandTitle || DEFAULT_BRANDING.brandTitle).slice(0, FIELD_LIMITS.brandTitle),
+          brandSubtitle: String(data.brandSubtitle ?? DEFAULT_BRANDING.brandSubtitle).slice(
+            0,
+            FIELD_LIMITS.brandSubtitle
+          ),
+          logoDataUrl:
+            typeof data.logoDataUrl === 'string' &&
+            data.logoDataUrl.length <= FIELD_LIMITS.logoDataUrl &&
+            (data.logoDataUrl === '' || VALID_LOGO_DATA_URL_REGEX.test(data.logoDataUrl))
+              ? data.logoDataUrl
+              : '',
+          primaryColor:
+            typeof data.primaryColor === 'string' && HEX_COLOR_REGEX.test(data.primaryColor)
+              ? data.primaryColor
+              : DEFAULT_BRANDING.primaryColor,
+          accentColor:
+            typeof data.accentColor === 'string' && HEX_COLOR_REGEX.test(data.accentColor)
+              ? data.accentColor
+              : DEFAULT_BRANDING.accentColor,
+        });
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, brandingPath);
+        } catch {
+          // Fallback to default branding
+        }
+      }
+    );
+
+    return unsubscribe;
+  }, []);
+
+  // Merge public visa info with role-authorized pricing ONLY
+  const visas: VisaRecord[] = useMemo(() => {
+    return publicVisas.map((v) => {
+      if (effectiveRole === 'admin') {
+        const ap = adminPrices[v.id];
+        return {
+          ...v,
+          settlement: ap ? ap.settlement : v.settlement,
+          companies: ap ? ap.companies : v.companies,
+          traveler: ap ? ap.traveler : v.traveler,
+        };
+      }
+      if (effectiveRole === 'company') {
+        return {
+          ...v,
+          settlement: '',
+          traveler: '',
+          companies: companyPrices[v.id] ?? '',
+        };
+      }
+      if (effectiveRole === 'traveler') {
+        return {
+          ...v,
+          settlement: '',
+          companies: '',
+          traveler: travelerPrices[v.id] ?? '',
+        };
+      }
+      // guest / pending / blocked -> strictly zero prices
+      return {
+        ...v,
+        settlement: '',
+        companies: '',
+        traveler: '',
+      };
+    });
+  }, [publicVisas, adminPrices, companyPrices, travelerPrices, effectiveRole]);
+
+  const legacyPriceCount = useMemo(
+    () => (isAdmin ? publicVisas.filter((v) => v.hasLegacyInlinePrices).length : 0),
+    [publicVisas, isAdmin]
+  );
+
+  const pendingClientsCount = useMemo(
+    () => clients.filter((c) => c.role === 'pending').length,
+    [clients]
+  );
+
+  const filteredVisas = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return visas;
+    return visas.filter((v) =>
+      [v.name, v.country, v.requirements, v.notes].join(' ').toLowerCase().includes(q)
+    );
+  }, [visas, searchQuery]);
+
+  const selectedVisa = useMemo(() => {
+    if (selectedId) {
+      const match = visas.find((v) => v.id === selectedId);
+      if (match) return match;
+    }
+    return filteredVisas[0] ?? null;
+  }, [visas, filteredVisas, selectedId]);
+
+  const handleSignIn = async () => {
+    try {
+      const cred = await signInAdminWithGoogle();
+      const email = cred.user.email?.toLowerCase() ?? '';
+      if (email === ADMIN_EMAIL.toLowerCase()) {
+        showToast('أهلاً بك! تم تسجيل دخول الإدارة بنجاح.');
+      } else {
+        showToast('تم تسجيل الدخول بنجاح.');
+      }
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOutAdmin();
+      showToast('تم تسجيل الخروج بنجاح.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+    }
+  };
+
+  const handleSubmitClientProfile = async (payload: {
+    companyName: string;
+    phone: string;
+    accountType: ClientAccountType;
+  }) => {
+    const current = auth.currentUser;
+    if (!current || !current.emailVerified || !current.email) {
+      showToast('يرجى تسجيل الدخول بحساب Google موثّق أولاً.', 'error');
+      return;
+    }
+
+    setSavingProfile(true);
+    const docRef = doc(db, 'users', current.uid);
+    try {
+      if (clientProfile) {
+        await updateDoc(docRef, {
+          companyName: payload.companyName,
+          phone: payload.phone,
+          accountType: payload.accountType,
+          updatedAt: serverTimestamp(),
+        });
+        showToast('تم تحديث بيانات حسابك.');
+      } else {
+        await setDoc(docRef, {
+          uid: current.uid,
+          email: current.email,
+          displayName: String(current.displayName ?? '').slice(0, FIELD_LIMITS.displayName),
+          companyName: payload.companyName,
+          phone: payload.phone,
+          accountType: payload.accountType,
+          role: 'pending',
+          commissionNote: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        showToast('تم إرسال طلبك للإدارة. ستظهر الأسعار فور الموافقة.');
+      }
+      setEditingProfileModal(false);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(
+          error,
+          clientProfile ? OperationType.UPDATE : OperationType.CREATE,
+          `users/${current.uid}`
+        );
+      } catch {
+        // Logged via handleFirestoreError
+      }
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleUpdateClient = async (uid: string, role: ClientRole, commissionNote: string) => {
+    if (!isAdmin) return;
+    setUpdatingClientUid(uid);
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        role,
+        commissionNote: commissionNote.slice(0, FIELD_LIMITS.commissionNote),
+        updatedAt: serverTimestamp(),
+      });
+      const roleMsg =
+        role === 'company'
+          ? 'تم اعتماد الحساب كشركة — يرى الآن أسعار الشركات فقط.'
+          : role === 'traveler'
+          ? 'تم اعتماد الحساب كمسافر — يرى الآن أسعار المسافرين فقط.'
+          : role === 'blocked'
+          ? 'تم حظر الحساب وإخفاء جميع الأسعار عنه.'
+          : 'تم تحديث حالة الحساب.';
+      showToast(roleMsg);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setUpdatingClientUid(null);
+    }
+  };
+
+  const handleDeleteClient = async (uid: string) => {
+    if (!isAdmin) return;
+    setUpdatingClientUid(uid);
+    try {
+      await deleteDoc(doc(db, 'users', uid));
+      showToast('تم حذف سجل العميل.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setUpdatingClientUid(null);
+    }
+  };
+
+  const openAddVisa = () => {
+    if (!isAdmin) return;
+    setEditingVisa(null);
+    setVisaModalOpen(true);
+  };
+
+  const openEditVisa = (visa: VisaRecord) => {
+    if (!isAdmin) return;
+    setEditingVisa(visa);
+    setVisaModalOpen(true);
+  };
+
+  const handleSaveVisa = async (fields: VisaFields) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast('صلاحية الإدارة مطلوبة لحفظ التعديلات.', 'error');
+      return;
+    }
+
+    setSavingVisa(true);
+    const visaId = editingVisa ? editingVisa.id : `v_${Date.now()}`;
+    const { publicData, adminPrice, companyPrice, travelerPrice } = splitVisaPayload(fields);
+
+    try {
+      const batch = writeBatch(db);
+      const publicRef = doc(db, 'visas', visaId);
+
+      if (editingVisa) {
+        batch.update(publicRef, {
+          ...publicData,
+          settlement: deleteField(),
+          traveler: deleteField(),
+          companies: deleteField(),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(publicRef, {
+          ...publicData,
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(doc(db, 'visas_admin_prices', visaId), {
+        ...adminPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'visas_company_prices', visaId), {
+        ...companyPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'visas_traveler_prices', visaId), {
+        ...travelerPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      showToast(
+        editingVisa
+          ? 'تم تحديث الفيزا وفصل وحماية الأسعار للجميع.'
+          : 'تمت إضافة الفيزا وتوزيع الأسعار حسب الصلاحيات.'
+      );
+      setSelectedId(visaId);
+      setVisaModalOpen(false);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(
+          error,
+          editingVisa ? OperationType.UPDATE : OperationType.CREATE,
+          `visas/${visaId}`
+        );
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingVisa(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !isAdmin) return;
+    setDeletingVisa(true);
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'visas', deleteTarget.id));
+      batch.delete(doc(db, 'visas_admin_prices', deleteTarget.id));
+      batch.delete(doc(db, 'visas_company_prices', deleteTarget.id));
+      batch.delete(doc(db, 'visas_traveler_prices', deleteTarget.id));
+      await batch.commit();
+
+      if (selectedId === deleteTarget.id) setSelectedId(null);
+      setDeleteTarget(null);
+      showToast('تم حذف سجل الفيزا بالكامل.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.DELETE, `visas/${deleteTarget.id}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setDeletingVisa(false);
+    }
+  };
+
+  const handleMigrateLegacyPrices = async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) return;
+    const targets = publicVisas.filter((v) => v.hasLegacyInlinePrices);
+    if (!targets.length) return;
+
+    setMigratingLegacy(true);
+    try {
+      const batch = writeBatch(db);
+      for (const item of targets.slice(0, 100)) {
+        const merged = adminPrices[item.id];
+        const fields = sanitizeVisaFields({
+          name: item.name,
+          country: item.country,
+          settlement: merged ? merged.settlement : item.settlement,
+          companies: merged ? merged.companies : item.companies,
+          traveler: merged ? merged.traveler : item.traveler,
+          processing: item.processing,
+          validity: item.validity,
+          stay: item.stay,
+          approval: item.approval,
+          requirements: item.requirements,
+          notes: item.notes,
+        });
+        const { publicData, adminPrice, companyPrice, travelerPrice } = splitVisaPayload(fields);
+
+        batch.update(doc(db, 'visas', item.id), {
+          ...publicData,
+          settlement: deleteField(),
+          traveler: deleteField(),
+          companies: deleteField(),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'visas_admin_prices', item.id), {
+          ...adminPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'visas_company_prices', item.id), {
+          ...companyPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'visas_traveler_prices', item.id), {
+          ...travelerPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      showToast(`تم فصل وحماية أسعار ${targets.length} سجل بنجاح!`);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.WRITE, 'visas');
+      } catch {
+        // Logged
+      }
+    } finally {
+      setMigratingLegacy(false);
+    }
+  };
+
+  const handleAddSampleVisa = async () => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) return;
+    const sampleId = 'sample_uae_visa';
+    const { publicData, adminPrice, companyPrice, travelerPrice } = splitVisaPayload(SAMPLE_VISA_SEED);
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'visas', sampleId), {
+        ...publicData,
+        updatedBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'visas_admin_prices', sampleId), {
+        ...adminPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'visas_company_prices', sampleId), {
+        ...companyPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'visas_traveler_prices', sampleId), {
+        ...travelerPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setSelectedId(sampleId);
+      showToast('تمت إضافة سجل تجريبي محمي بنجاح.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.CREATE, `visas/${sampleId}`);
+      } catch {
+        // Logged
+      }
+    }
+  };
+
+  const handleSaveBranding = async (next: BrandingSettings) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast('سجّل دخول الإدارة أولاً لتغيير الهوية واللوغو.', 'error');
+      return;
+    }
+
+    const sanitized: BrandingSettings = {
+      brandTitle: next.brandTitle.trim().slice(0, FIELD_LIMITS.brandTitle) || DEFAULT_BRANDING.brandTitle,
+      brandSubtitle: next.brandSubtitle.trim().slice(0, FIELD_LIMITS.brandSubtitle),
+      logoDataUrl:
+        next.logoDataUrl &&
+        VALID_LOGO_DATA_URL_REGEX.test(next.logoDataUrl) &&
+        next.logoDataUrl.length <= FIELD_LIMITS.logoDataUrl
+          ? next.logoDataUrl
+          : '',
+      primaryColor: HEX_COLOR_REGEX.test(next.primaryColor) ? next.primaryColor : DEFAULT_BRANDING.primaryColor,
+      accentColor: HEX_COLOR_REGEX.test(next.accentColor) ? next.accentColor : DEFAULT_BRANDING.accentColor,
+    };
+
+    setSavingBranding(true);
+    try {
+      await setDoc(doc(db, 'settings', 'branding'), {
+        ...sanitized,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      showToast('تم حفظ الشعار والألوان ومزامنتها لجميع المستخدمين.');
+      setSettingsOpen(false);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.WRITE, 'settings/branding');
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingBranding(false);
+    }
+  };
+
+  const handleCopyVisa = async (
+    visa: VisaRecord,
+    audience: 'admin' | 'company' | 'traveler' | 'public',
+    keySuffix: string
+  ) => {
+    const text = formatVisaTextForAudience(visa, audience);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(`${visa.id}_${keySuffix}`);
+      const msg =
+        audience === 'company'
+          ? 'تم نسخ عرض الشركات (بدون سعر التسديد).'
+          : audience === 'traveler'
+          ? 'تم نسخ عرض المسافر (سعر المسافر فقط).'
+          : 'تم نسخ معلومات الفيزا بنجاح.';
+      showToast(msg);
+      window.setTimeout(() => setCopiedKey(null), 2000);
+    } catch {
+      showToast('تعذّر النسخ التلقائي على هذا المتصفح.', 'error');
+    }
+  };
+
+  const handleCopyRoleLink = async (audience: 'company' | 'traveler') => {
+    const url = new URL(window.location.origin + window.location.pathname);
+    url.searchParams.set('type', audience);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      showToast(
+        audience === 'company'
+          ? 'تم نسخ رابط الشركات — يطلب من الشركة تسجيل اسمها وانتظار موافقتك.'
+          : 'تم نسخ رابط المسافرين — يطلب من المسافر تسجيل اسمه وانتظار موافقتك.'
+      );
+    } catch {
+      showToast('تعذّر نسخ الرابط تلقائياً.', 'error');
+    }
+  };
+
+  const handleExportJson = () => {
+    if (!visas.length) {
+      showToast('لا توجد سجلات لتصديرها حالياً.', 'error');
+      return;
+    }
+    const payload = visas.map((v) => {
+      const base = {
+        id: v.id,
+        name: v.name,
+        country: v.country,
+        processing: v.processing,
+        validity: v.validity,
+        stay: v.stay,
+        approval: v.approval,
+        requirements: v.requirements,
+        notes: v.notes,
+      };
+      if (effectiveRole === 'admin') {
+        return { ...base, settlement: v.settlement, companies: v.companies, traveler: v.traveler };
+      }
+      if (effectiveRole === 'company') {
+        return { ...base, companies: v.companies };
+      }
+      if (effectiveRole === 'traveler') {
+        return { ...base, traveler: v.traveler };
+      }
+      return base;
+    });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `safir-visa-backup-${dateStamp}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast(`تم تصدير ${payload.length} فيزا بنجاح.`);
+  };
+
+  const handleImportJson = async (file: File) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast('صلاحية الإدارة مطلوبة لاستيراد البيانات.', 'error');
+      return;
+    }
+
+    setImportingData(true);
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      const rawList = Array.isArray(parsed)
+        ? parsed
+        : typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { visas?: unknown[] }).visas)
+        ? (parsed as { visas: unknown[] }).visas
+        : null;
+
+      if (!rawList || rawList.length === 0) {
+        showToast('الملف لا يحتوي على قائمة فيز صالحة.', 'error');
+        return;
+      }
+
+      const cappedList = rawList.slice(0, 100);
+      const existingIds = new Set(publicVisas.map((v) => v.id));
+      let importedCount = 0;
+
+      const batch = writeBatch(db);
+      for (const item of cappedList) {
+        if (typeof item !== 'object' || item === null) continue;
+        const fields = sanitizeVisaFields(item as Partial<Record<keyof VisaFields, unknown>>);
+        if (!fields.name) continue;
+        const docId = sanitizeDocId((item as { id?: unknown }).id);
+        const { publicData, adminPrice, companyPrice, travelerPrice } = splitVisaPayload(fields);
+
+        const publicRef = doc(db, 'visas', docId);
+        if (existingIds.has(docId)) {
+          batch.update(publicRef, {
+            ...publicData,
+            settlement: deleteField(),
+            traveler: deleteField(),
+            companies: deleteField(),
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(publicRef, {
+            ...publicData,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        batch.set(doc(db, 'visas_admin_prices', docId), {
+          ...adminPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'visas_company_prices', docId), {
+          ...companyPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'visas_traveler_prices', docId), {
+          ...travelerPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        importedCount += 1;
+      }
+
+      if (importedCount === 0) {
+        showToast('لم يتم العثور على سجلات تحتوي على اسم فيزا.', 'error');
+        return;
+      }
+
+      await batch.commit();
+      showToast(`تم استيراد ${importedCount} فيزا وفصل الأسعار تلقائياً!`);
+      setSettingsOpen(false);
+    } catch (error) {
+      showToast(
+        error instanceof SyntaxError
+          ? 'ملف JSON غير صالح. تأكد من اختيار ملف النسخة الصحيح.'
+          : extractFriendlyErrorMessage(error),
+        'error'
+      );
+      if (!(error instanceof SyntaxError)) {
+        try {
+          handleFirestoreError(error, OperationType.WRITE, 'visas');
+        } catch {
+          // Logged
+        }
+      }
+    } finally {
+      setImportingData(false);
+    }
+  };
+
+  const openSettings = (tab: SettingsTab = 'appearance') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
+
+  const needsClientRegistration =
+    authReady && profileLoaded && Boolean(user) && !isAdmin && !clientProfile;
+
+  const activeLogoSrc = branding.logoDataUrl || DEFAULT_LOGO_PATH;
+  const accentBtnTextColor = getContrastingTextColor(branding.accentColor);
+  const requirementLines = selectedVisa?.requirements
+    ? selectedVisa.requirements
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : [];
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      {/* Header matching Safir Baghdad brand identity */}
+      <header className="brand-header-bg text-white shadow-sm">
+        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-4 px-5 py-5 sm:py-6">
+          <div className="flex min-w-0 items-center gap-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-black/25 p-1 sm:h-20 sm:w-20">
+              {logoLoadFailed ? (
+                <Globe className="h-9 w-9 text-[#c9ad70]" />
+              ) : (
+                <img
+                  src={activeLogoSrc}
+                  alt={`شعار ${branding.brandTitle}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoLoadFailed(true)}
+                  className="h-full w-full rounded-xl object-contain"
+                />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                {branding.brandTitle}
+              </h1>
+              {branding.brandSubtitle ? (
+                <p className="mt-1 truncate text-xs text-white/80 sm:text-sm">
+                  {branding.brandSubtitle}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <PWAInstallButton variant="header" />
+
+            <button
+              type="button"
+              onClick={() => openSettings('appearance')}
+              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 sm:text-sm"
+            >
+              <Settings className="h-4 w-4 shrink-0" />
+              <span>الإعدادات</span>
+            </button>
+
+            {!authReady ? null : user ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={user.email || 'تسجيل الخروج'}
+                className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 sm:text-sm"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span>خروج</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSignIn}
+                className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition hover:opacity-90 sm:text-sm"
+                style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
+              >
+                <LogIn className="h-4 w-4 shrink-0" />
+                <span>تسجيل الدخول</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-[1180px] flex-1 px-4 py-6 sm:px-5 sm:py-8">
+        {/* Account / Approval Status Notice for Non-Admin Users */}
+        {effectiveRole === 'pending' && user ? (
+          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200">
+            <div className="flex items-start gap-2.5">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="leading-6">
+                حسابك <strong>({clientProfile?.companyName || user.email})</strong> بانتظار موافقة إدارة سفير بغداد. يمكنك تصفح معلومات الفيز الآن، وستظهر لك الأسعار فور تفعيل حسابك.
+              </div>
+            </div>
+            {clientProfile ? (
+              <button
+                type="button"
+                onClick={() => setEditingProfileModal(true)}
+                className="shrink-0 cursor-pointer rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+              >
+                تعديل الاسم / الهاتف
+              </button>
+            ) : null}
+          </div>
+        ) : effectiveRole === 'blocked' ? (
+          <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+            تم إيقاف صلاحية عرض الأسعار لهذا الحساب. للاستفسار يرجى التواصل مع إدارة شركة سفير بغداد.
+          </div>
+        ) : null}
+
+        {/* Legacy security migration reminder for Admin */}
+        {isAdmin && legacyPriceCount > 0 ? (
+          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
+              <div className="leading-6">
+                لديك <strong className="tabular-nums">{legacyPriceCount}</strong> سجل قديم يحتاج فصل الأسعار إلى خزنة الإدارة المحمية حتى لا يرى أحد سعر التسديد.
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={migratingLegacy}
+              onClick={handleMigrateLegacyPrices}
+              className="shrink-0 cursor-pointer rounded-xl bg-amber-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-amber-800 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950"
+            >
+              {migratingLegacy ? 'جاري الترقية...' : 'فصل وحماية الأسعار الآن'}
+            </button>
+          </div>
+        ) : null}
+
+        {/* Toolbar */}
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث عن فيزا أو دولة أو متطلب... مثال: دبي، الإمارات، تركيا"
+              aria-label="البحث عن فيزا"
+              className="w-full rounded-xl border border-slate-200 bg-white py-3 pr-10 pl-4 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#5479ac] focus:ring-2 focus:ring-[#082653]/10 dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:ring-sky-400/15"
+            />
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {isAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openSettings('clients')}
+                  className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:flex-initial dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span>
+                    {pendingClientsCount > 0 ? `طلبات العملاء (${pendingClientsCount})` : 'العملاء'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAddVisa}
+                  className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 py-3 text-sm font-bold transition hover:opacity-90 sm:flex-initial"
+                  style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
+                >
+                  <Plus className="h-4 w-4 shrink-0" />
+                  <span>إضافة فيزا</span>
+                </button>
+              </>
+            ) : !user ? (
+              <button
+                type="button"
+                onClick={handleSignIn}
+                className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 py-3 text-sm font-bold transition hover:opacity-90 sm:flex-initial"
+                style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
+              >
+                <LogIn className="h-4 w-4 shrink-0" />
+                <span>سجّل لعرض الأسعار</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Quiet status line — zero pill enclosures */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="tabular-nums font-medium">
+              {loadingVisas ? 'جاري تحميل البيانات...' : `${filteredVisas.length} فيزا معروضة`}
+            </span>
+            {searchQuery.trim() && !loadingVisas ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>من أصل {visas.length}</span>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="cursor-pointer font-semibold text-slate-700 underline-offset-4 hover:underline dark:text-slate-200"
+                >
+                  مسح البحث
+                </button>
+              </>
+            ) : null}
+          </div>
+
+          <div>
+            {effectiveRole === 'admin' ? (
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                الإدارة — عرض وتعديل جميع الأسعار (التسديد · الشركات · المسافرين)
+              </span>
+            ) : effectiveRole === 'company' ? (
+              <span className="font-semibold text-blue-700 dark:text-sky-400">
+                حساب شركة معتمدة ({clientProfile?.companyName}) — أسعار الشركات
+              </span>
+            ) : effectiveRole === 'traveler' ? (
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                حساب مسافر معتمد ({clientProfile?.companyName}) — أسعار المسافرين
+              </span>
+            ) : effectiveRole === 'pending' ? (
+              <span>بانتظار موافقة الإدارة لعرض الأسعار</span>
+            ) : effectiveRole === 'blocked' ? (
+              <span className="text-red-600 dark:text-red-400">حساب موقوف</span>
+            ) : (
+              <span>الأسعار تظهر بعد تسجيل الدخول وموافقة الإدارة</span>
+            )}
+          </div>
+        </div>
+
+        {loadError ? (
+          <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+            {loadError}
+          </div>
+        ) : null}
+
+        {/* Master-Detail Grid */}
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+          {/* Visas List */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#101c30]">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <h2 className="font-display text-base font-bold text-[#082653] dark:text-white">
+                الفيز المسجلة
+              </h2>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => openSettings('data')}
+                  className="cursor-pointer text-xs font-semibold text-slate-500 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                >
+                  روابط المشاركة / استيراد
+                </button>
+              ) : null}
+            </div>
+
+            {loadingVisas ? (
+              <div className="space-y-3" aria-busy="true">
+                {[1, 2, 3].map((n) => (
+                  <div
+                    key={n}
+                    className="h-24 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/70"
+                  />
+                ))}
+              </div>
+            ) : filteredVisas.length === 0 ? (
+              <div className="py-12 text-center">
+                <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                  {searchQuery.trim()
+                    ? 'لا توجد نتائج مطابقة لبحثك.'
+                    : 'لا توجد فيز مسجلة في قاعدة البيانات بعد.'}
+                </p>
+                {!searchQuery.trim() && isAdmin ? (
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={openAddVisa}
+                      className="brand-primary-bg cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+                    >
+                      إضافة أول فيزا
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddSampleVisa}
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      إضافة سجل تجريبي
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSettings('data')}
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      استيراد بياناتك القديمة
+                    </button>
+                  </div>
+                ) : !searchQuery.trim() ? (
+                  <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
+                    تقوم الإدارة بإضافة وتحديث أسعار الفيز قريباً.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {filteredVisas.map((visa) => {
+                  const isActive = selectedVisa?.id === visa.id;
+                  const metaPrices: string[] = [];
+                  if (effectiveRole === 'admin') {
+                    if (visa.settlement) metaPrices.push(`التسديد: ${visa.settlement}`);
+                    if (visa.companies) metaPrices.push(`الشركات: ${visa.companies}`);
+                    if (visa.traveler) metaPrices.push(`المسافر: ${visa.traveler}`);
+                  } else if (effectiveRole === 'company' && visa.companies) {
+                    metaPrices.push(`سعر الشركات: ${visa.companies}`);
+                  } else if (effectiveRole === 'traveler' && visa.traveler) {
+                    metaPrices.push(`السعر: ${visa.traveler}`);
+                  }
+
+                  return (
+                    <button
+                      key={visa.id}
+                      type="button"
+                      onClick={() => setSelectedId(visa.id)}
+                      className={`group flex w-full cursor-pointer flex-col items-start gap-1.5 rounded-xl px-4 py-4 text-right transition ${
+                        isActive
+                          ? 'bg-slate-100/90 dark:bg-slate-800/90'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <div className="flex w-full items-start justify-between gap-3">
+                        <h3 className="font-display text-base font-bold text-[#082653] dark:text-white">
+                          {visa.name}
+                        </h3>
+                        {visa.processing ? (
+                          <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
+                            {visa.processing}
+                          </span>
+                        ) : null}
+                      </div>
+                      {visa.country ? (
+                        <div className="text-xs text-slate-500 dark:text-slate-400">{visa.country}</div>
+                      ) : null}
+                      {metaPrices.length > 0 ? (
+                        <div className="tabular-nums mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-700 dark:text-slate-200">
+                          {metaPrices.map((entry, idx) => (
+                            <span key={entry} className="inline-flex items-center gap-2">
+                              {idx > 0 ? (
+                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                                  ·
+                                </span>
+                              ) : null}
+                              <span>{entry}</span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Details Panel */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:sticky lg:top-6 sm:p-6 dark:border-slate-800 dark:bg-[#101c30]">
+            <h2 className="font-display mb-4 border-b border-slate-100 pb-3 text-base font-bold text-[#082653] dark:border-slate-800 dark:text-white">
+              تفاصيل الفيزا
+            </h2>
+
+            {!selectedVisa ? (
+              <div className="py-12 text-center text-sm leading-7 text-slate-500 dark:text-slate-400">
+                اختر فيزا من القائمة لعرض التفاصيل والمتطلبات ومدة الإصدار.
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <div>
+                  <h3 className="font-display text-xl font-extrabold text-[#082653] dark:text-white">
+                    {selectedVisa.name}
+                  </h3>
+                  {selectedVisa.country ? (
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                      {selectedVisa.country}
+                    </p>
+                  ) : null}
+                </div>
+
+                {/* Role-gated Pricing Section */}
+                {effectiveRole === 'admin' ? (
+                  <div className="grid grid-cols-3 gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">سعر التسديد (خاص)</div>
+                      <div className="tabular-nums mt-1 text-base font-bold text-slate-900 dark:text-white">
+                        {selectedVisa.settlement || '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات</div>
+                      <div className="tabular-nums mt-1 text-base font-bold text-blue-800 dark:text-sky-300">
+                        {selectedVisa.companies || '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">سعر المسافر</div>
+                      <div className="tabular-nums mt-1 text-base font-bold text-emerald-700 dark:text-emerald-300">
+                        {selectedVisa.traveler || '—'}
+                      </div>
+                    </div>
+                  </div>
+                ) : effectiveRole === 'company' ? (
+                  <div className="border-y border-slate-100 py-4 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات المعتمد</div>
+                    <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-sky-300">
+                      {selectedVisa.companies || 'يُحدد عند الطلب'}
+                    </div>
+                  </div>
+                ) : effectiveRole === 'traveler' ? (
+                  <div className="border-y border-slate-100 py-4 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">سعر الفيزا للمسافر</div>
+                    <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-emerald-300">
+                      {selectedVisa.traveler || 'يُحدد عند الطلب'}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900/60">
+                    <div className="flex items-center gap-2.5 text-xs leading-6 text-slate-600 dark:text-slate-300">
+                      <Lock className="h-4 w-4 shrink-0 text-slate-500" />
+                      <span>
+                        {effectiveRole === 'pending'
+                          ? 'الأسعار محمية لحين موافقة الإدارة على حسابك.'
+                          : effectiveRole === 'blocked'
+                          ? 'تم إيقاف عرض الأسعار لهذا الحساب.'
+                          : 'الأسعار خاصة بالعملاء والشركات المعتمدة فقط.'}
+                      </span>
+                    </div>
+                    {!user ? (
+                      <button
+                        type="button"
+                        onClick={handleSignIn}
+                        className="brand-primary-bg shrink-0 cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+                      >
+                        تسجيل الدخول
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+
+                {/* Timeline & approval grid */}
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                  <div>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">مدة الإصدار</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
+                      {selectedVisa.processing || 'غير محددة'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">صلاحية الفيزا</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
+                      {selectedVisa.validity || 'غير محددة'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">مدة الإقامة</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
+                      {selectedVisa.stay || 'غير محددة'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">نسبة الموافقة / الإصدار</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
+                      {selectedVisa.approval || 'غير متوفرة'}
+                    </dd>
+                  </div>
+                </dl>
+
+                {/* Requirements */}
+                <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                  <h4 className="mb-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+                    متطلبات الإصدار
+                  </h4>
+                  {requirementLines.length > 0 ? (
+                    <ul className="space-y-1.5 text-sm leading-7 text-slate-700 dark:text-slate-200">
+                      {requirementLines.map((line, idx) => (
+                        <li key={`${idx}-${line.slice(0, 12)}`} className="flex items-start gap-2">
+                          <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400 dark:bg-slate-500" />
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-slate-400 dark:text-slate-500">غير مضافة</p>
+                  )}
+                </div>
+
+                {/* Notes */}
+                {selectedVisa.notes ? (
+                  <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                    <h4 className="mb-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">
+                      ملاحظات إضافية
+                    </h4>
+                    <p className="whitespace-pre-line text-sm leading-7 text-slate-600 dark:text-slate-300">
+                      {selectedVisa.notes}
+                    </p>
+                  </div>
+                ) : null}
+
+                {/* Audience-aware Actions */}
+                <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+                  {effectiveRole === 'admin' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyVisa(selectedVisa, 'company', 'co')}
+                        className="brand-primary-bg inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+                      >
+                        {copiedKey === `${selectedVisa.id}_co` ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Building2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>نسخ للشركات</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyVisa(selectedVisa, 'traveler', 'tr')}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition hover:opacity-90"
+                        style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
+                      >
+                        {copiedKey === `${selectedVisa.id}_tr` ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <UserCheck className="h-3.5 w-3.5" />
+                        )}
+                        <span>نسخ للمسافرين</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyVisa(selectedVisa, 'admin', 'adm')}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        {copiedKey === `${selectedVisa.id}_adm` ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>نسخ الإدارة</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditVisa(selectedVisa)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>تعديل</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(selectedVisa)}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>حذف</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyVisa(
+                          selectedVisa,
+                          effectiveRole === 'company'
+                            ? 'company'
+                            : effectiveRole === 'traveler'
+                            ? 'traveler'
+                            : 'public',
+                          'self'
+                        )
+                      }
+                      className="brand-primary-bg inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+                    >
+                      {copiedKey === `${selectedVisa.id}_self` ? (
+                        <Check className="h-4 w-4" />
+                      ) : (
+                        <Copy className="h-4 w-4" />
+                      )}
+                      <span>{copiedKey === `${selectedVisa.id}_self` ? 'تم النسخ' : 'نسخ المعلومات'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+
+      {/* Footer with Developer Credit */}
+      <footer className="mt-8 border-t border-slate-200/80 bg-white/60 px-4 py-6 text-center text-xs text-slate-600 dark:border-slate-800/80 dark:bg-[#0b1526]/80 dark:text-slate-400">
+        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5">
+          <strong className="font-display font-bold tracking-wide text-[#082653] dark:text-slate-100">
+            SAFIR BAGHDAD
+          </strong>
+          <span aria-hidden="true">·</span>
+          <span>تطوير المهندس حسين النصراوي</span>
+          <span aria-hidden="true">·</span>
+          <a
+            href="https://instagram.com/l.b6"
+            target="_blank"
+            rel="noopener noreferrer"
+            dir="ltr"
+            className="font-semibold text-[#082653] underline-offset-4 transition hover:underline dark:text-[#c9ad70]"
+          >
+            Instagram: @L.B6
+          </a>
+        </div>
+      </footer>
+
+      {/* Offline Indicator & Toast Notification */}
+      <OfflineIndicator />
+      {toast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-xl px-4 py-3 text-center text-sm font-semibold text-white shadow-lg ${
+            toast.kind === 'error' ? 'bg-red-600' : 'brand-primary-bg'
+          }`}
+        >
+          {toast.message}
+        </div>
+      ) : null}
+
+      {/* Modals */}
+      <ClientRegistrationModal
+        open={needsClientRegistration || editingProfileModal}
+        defaultDisplayName={user?.displayName || ''}
+        email={user?.email || ''}
+        initialAccountType={initialInviteType}
+        existingProfile={clientProfile}
+        saving={savingProfile}
+        onClose={() => setEditingProfileModal(false)}
+        onSubmit={handleSubmitClientProfile}
+      />
+
+      <VisaFormModal
+        open={visaModalOpen}
+        editingVisa={editingVisa}
+        saving={savingVisa}
+        onClose={() => setVisaModalOpen(false)}
+        onSave={handleSaveVisa}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="حذف سجل الفيزا"
+        message={`هل أنت متأكد من حذف «${deleteTarget?.name || ''}»؟ سيتم حذفه فوراً لدى الإدارة والعملاء.`}
+        confirmLabel="نعم، احذف"
+        cancelLabel="إلغاء"
+        destructive
+        busy={deletingVisa}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        themeMode={themeMode}
+        onChangeTheme={setThemeMode}
+        branding={branding}
+        isAdmin={isAdmin}
+        savingBranding={savingBranding}
+        importingData={importingData}
+        visaCount={visas.length}
+        legacyPriceCount={legacyPriceCount}
+        migratingLegacy={migratingLegacy}
+        clients={clients}
+        loadingClients={loadingClients}
+        updatingClientUid={updatingClientUid}
+        onClose={() => setSettingsOpen(false)}
+        onSaveBranding={handleSaveBranding}
+        onExportJson={handleExportJson}
+        onImportJson={handleImportJson}
+        onMigrateLegacyPrices={handleMigrateLegacyPrices}
+        onCopyRoleLink={handleCopyRoleLink}
+        onUpdateClient={handleUpdateClient}
+        onDeleteClient={handleDeleteClient}
+        onAdminSignIn={handleSignIn}
+        onNotify={showToast}
+      />
+    </div>
+  );
+}

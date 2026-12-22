@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --brand-primary: #082653;
+  --brand-primary-deep: #051938;
+  --brand-accent: #c9ad70;
+  --font-display: "Cairo", system-ui, -apple-system, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Cairo", Tahoma, Arial, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-[#f4f7fb] text-[#15243a] antialiased transition-colors duration-200 dark:bg-[#09111f] dark:text-slate-100;
+    margin: 0;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.brand-header-bg {
+  background: linear-gradient(130deg, var(--brand-primary-deep), var(--brand-primary));
+}
+
+.brand-primary-bg {
+  background-color: var(--brand-primary);
+}
+
+.brand-primary-text {
+  color: var(--brand-primary);
+}
+
+.dark .brand-primary-text {
+  color: #dbeafe;
+}
+
+.brand-accent-bg {
+  background-color: var(--brand-accent);
+}
+
+.brand-accent-text {
+  color: var(--brand-accent);
+}
+
+.brand-accent-border {
+  border-color: var(--brand-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
