@@ -61,6 +61,7 @@ import {
   sanitizeVisaFields,
   saveStoredCurrency,
   saveStoredTheme,
+  splitGroupPayload,
   splitVisaPayload,
   type BannerAd,
   type BannerDraftInput,
@@ -74,6 +75,8 @@ import {
   type CompanySettings,
   type CurrencyMode,
   type EffectiveRole,
+  type GroupFields,
+  type GroupRecord,
   type ServiceCategory,
   type ThemeMode,
   type VisaFields,
@@ -93,6 +96,8 @@ import { ClientRegistrationModal } from './components/ClientRegistrationModal';
 import { CommissionsSection } from './components/CommissionsSection';
 import { CompanyInfoModal } from './components/CompanyInfoModal';
 import { ConfirmModal } from './components/ConfirmModal';
+import { GroupFormModal } from './components/GroupFormModal';
+import { GroupsSection } from './components/GroupsSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ServiceSectionPlaceholder } from './components/ServiceSectionPlaceholder';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
@@ -107,6 +112,26 @@ interface AdminPriceEntry {
   settlement: string;
   traveler: string;
   companies: string;
+}
+
+interface GroupAdminPriceEntry {
+  adminCost: string;
+  settlement: string;
+  selling: string;
+  single: string;
+  traveler: string;
+  travelerSingle: string;
+}
+
+interface GroupCompanyPriceEntry {
+  settlement: string;
+  selling: string;
+  single: string;
+}
+
+interface GroupTravelerPriceEntry {
+  traveler: string;
+  single: string;
 }
 
 export default function App() {
@@ -138,6 +163,18 @@ export default function App() {
   const [commissions, setCommissions] = useState<CommissionRule[]>([]);
   const [loadingCommissions, setLoadingCommissions] = useState(false);
   const [savingCommission, setSavingCommission] = useState(false);
+
+  const [publicGroups, setPublicGroups] = useState<GroupRecord[]>([]);
+  const [groupAdminPrices, setGroupAdminPrices] = useState<Record<string, GroupAdminPriceEntry>>({});
+  const [groupCompanyPrices, setGroupCompanyPrices] = useState<Record<string, GroupCompanyPriceEntry>>({});
+  const [groupTravelerPrices, setGroupTravelerPrices] = useState<Record<string, GroupTravelerPriceEntry>>({});
+  const [loadingGroups, setLoadingGroups] = useState(true);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<GroupRecord | null>(null);
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<GroupRecord | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState(false);
+
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<ServiceCategory>('visa');
@@ -216,6 +253,9 @@ export default function App() {
       setAdminPrices({});
       setCompanyPrices({});
       setTravelerPrices({});
+      setGroupAdminPrices({});
+      setGroupCompanyPrices({});
+      setGroupTravelerPrices({});
       setClients([]);
 
       if (!currentUser || !currentUser.emailVerified) {
@@ -721,6 +761,187 @@ export default function App() {
 
     return unsubscribe;
   }, [authReady, canViewCommissions]);
+
+  // Live Firestore listener for public group tours catalog (ZERO pricing)
+  useEffect(() => {
+    const groupsPath = 'groups';
+    const q = query(collection(db, groupsPath), limit(100));
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const items: GroupRecord[] = snap.docs.map((d) => {
+          const data = d.data();
+          const rawLoc = typeof data.hotelLocationUrl === 'string' ? data.hotelLocationUrl : '';
+          return {
+            id: d.id,
+            title: String(data.title ?? '').slice(0, FIELD_LIMITS.groupTitle),
+            destination: String(data.destination ?? '').slice(0, FIELD_LIMITS.groupDestination),
+            days: String(data.days ?? '').slice(0, FIELD_LIMITS.groupDays),
+            hotelName: String(data.hotelName ?? '').slice(0, FIELD_LIMITS.groupHotelName),
+            hotelLocationUrl: isSafeHttpUrl(rawLoc) ? rawLoc : '',
+            extraTours: String(data.extraTours ?? '').slice(0, FIELD_LIMITS.groupExtraTours),
+            notes: String(data.notes ?? '').slice(0, FIELD_LIMITS.groupNotes),
+            adminCost: '',
+            settlement: '',
+            selling: '',
+            single: '',
+            traveler: '',
+            travelerSingle: '',
+            updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+            createdAt: data.createdAt ?? null,
+            updatedAt: data.updatedAt ?? null,
+          };
+        });
+        items.sort((a, b) => {
+          const aTime = a.updatedAt?.toMillis?.() ?? 0;
+          const bTime = b.updatedAt?.toMillis?.() ?? 0;
+          if (bTime !== aTime) return bTime - aTime;
+          return a.title.localeCompare(b.title, 'ar');
+        });
+        setPublicGroups(items);
+        setLoadingGroups(false);
+      },
+      (error) => {
+        setLoadingGroups(false);
+        try {
+          handleFirestoreError(error, OperationType.LIST, groupsPath);
+        } catch {
+          // Structured error logged
+        }
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  // Role-gated live pricing listeners for Group Tours
+  useEffect(() => {
+    if (!authReady) return;
+
+    if (effectiveRole === 'admin') {
+      const unsub = onSnapshot(
+        query(collection(db, 'groups_admin_prices'), limit(100)),
+        (snap) => {
+          const map: Record<string, GroupAdminPriceEntry> = {};
+          for (const d of snap.docs) {
+            const data = d.data();
+            map[d.id] = {
+              adminCost: String(data.adminCost ?? ''),
+              settlement: String(data.settlement ?? ''),
+              selling: String(data.selling ?? ''),
+              single: String(data.single ?? ''),
+              traveler: String(data.traveler ?? ''),
+              travelerSingle: String(data.travelerSingle ?? ''),
+            };
+          }
+          setGroupAdminPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'groups_admin_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    if (effectiveRole === 'company') {
+      const unsub = onSnapshot(
+        query(collection(db, 'groups_company_prices'), limit(100)),
+        (snap) => {
+          const map: Record<string, GroupCompanyPriceEntry> = {};
+          for (const d of snap.docs) {
+            const data = d.data();
+            map[d.id] = {
+              settlement: String(data.settlement ?? ''),
+              selling: String(data.selling ?? ''),
+              single: String(data.single ?? ''),
+            };
+          }
+          setGroupCompanyPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'groups_company_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    if (effectiveRole === 'traveler') {
+      const unsub = onSnapshot(
+        query(collection(db, 'groups_traveler_prices'), limit(100)),
+        (snap) => {
+          const map: Record<string, GroupTravelerPriceEntry> = {};
+          for (const d of snap.docs) {
+            const data = d.data();
+            map[d.id] = {
+              traveler: String(data.traveler ?? ''),
+              single: String(data.single ?? ''),
+            };
+          }
+          setGroupTravelerPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'groups_traveler_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    return undefined;
+  }, [authReady, effectiveRole]);
+
+  // Merge public group tour info with role-authorized pricing ONLY
+  const groups: GroupRecord[] = useMemo(() => {
+    return publicGroups.map((g) => {
+      if (effectiveRole === 'admin') {
+        const ap = groupAdminPrices[g.id];
+        return {
+          ...g,
+          adminCost: ap?.adminCost ?? '',
+          settlement: ap?.settlement ?? '',
+          selling: ap?.selling ?? '',
+          single: ap?.single ?? '',
+          traveler: ap?.traveler ?? '',
+          travelerSingle: ap?.travelerSingle ?? '',
+        };
+      }
+      if (effectiveRole === 'company') {
+        const cp = groupCompanyPrices[g.id];
+        return {
+          ...g,
+          adminCost: '',
+          traveler: '',
+          travelerSingle: '',
+          settlement: cp?.settlement ?? '',
+          selling: cp?.selling ?? '',
+          single: cp?.single ?? '',
+        };
+      }
+      if (effectiveRole === 'traveler') {
+        const tp = groupTravelerPrices[g.id];
+        return {
+          ...g,
+          adminCost: '',
+          settlement: '',
+          selling: '',
+          single: '',
+          traveler: tp?.traveler ?? '',
+          travelerSingle: tp?.single ?? '',
+        };
+      }
+      return g;
+    });
+  }, [publicGroups, groupAdminPrices, groupCompanyPrices, groupTravelerPrices, effectiveRole]);
 
   // Merge public visa info with role-authorized pricing ONLY
   const visas: VisaRecord[] = useMemo(() => {
@@ -1410,6 +1631,95 @@ export default function App() {
     }
   };
 
+  const handleSaveGroup = async (fields: GroupFields) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast('صلاحية الإدارة مطلوبة لإضافة أو تعديل الكروبات.', 'error');
+      return;
+    }
+
+    const groupId = editingGroup ? editingGroup.id : `g_${Date.now()}`;
+    const { publicData, adminPrice, companyPrice, travelerPrice } = splitGroupPayload(fields);
+    setSavingGroup(true);
+
+    try {
+      const batch = writeBatch(db);
+      const publicRef = doc(db, 'groups', groupId);
+      if (editingGroup) {
+        batch.update(publicRef, {
+          ...publicData,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(publicRef, {
+          ...publicData,
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(doc(db, 'groups_admin_prices', groupId), {
+        ...adminPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'groups_company_prices', groupId), {
+        ...companyPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'groups_traveler_prices', groupId), {
+        ...travelerPrice,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      showToast(editingGroup ? 'تم تحديث بيانات الكروب بنجاح.' : 'تمت إضافة الكروب السياحي بنجاح.');
+      setGroupModalOpen(false);
+      setEditingGroup(null);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(
+          error,
+          editingGroup ? OperationType.UPDATE : OperationType.CREATE,
+          `groups/${groupId}`
+        );
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const handleConfirmDeleteGroup = async () => {
+    if (!deleteGroupTarget || !isAdmin) return;
+    setDeletingGroup(true);
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'groups', deleteGroupTarget.id));
+      batch.delete(doc(db, 'groups_admin_prices', deleteGroupTarget.id));
+      batch.delete(doc(db, 'groups_company_prices', deleteGroupTarget.id));
+      batch.delete(doc(db, 'groups_traveler_prices', deleteGroupTarget.id));
+      await batch.commit();
+      setDeleteGroupTarget(null);
+      showToast('تم حذف الكروب بالكامل.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.DELETE, `groups/${deleteGroupTarget.id}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setDeletingGroup(false);
+    }
+  };
+
   const handleCopyVisa = async (
     visa: VisaRecord,
     audience: 'admin' | 'company' | 'traveler' | 'public',
@@ -1746,7 +2056,7 @@ export default function App() {
               { id: 'flights' as ServiceCategory, label: 'الطيران', sub: 'حجوزات وتجييك', Icon: Plane },
               { id: 'hotels' as ServiceCategory, label: 'الفنادق', sub: 'إقامة وحجوزات', Icon: Hotel },
               { id: 'visa' as ServiceCategory, label: 'الفيزا', sub: `${visas.length} متاحة`, Icon: FileText },
-              { id: 'groups' as ServiceCategory, label: 'الكروبات', sub: 'رحلات سياحية', Icon: Compass },
+              { id: 'groups' as ServiceCategory, label: 'الكروبات', sub: `${groups.length} متاحة`, Icon: Compass },
               ...(canViewCommissions
                 ? [
                     {
@@ -1808,6 +2118,29 @@ export default function App() {
             companyPersonalNote={clientProfile?.commissionNote || ''}
             onSave={handleSaveCommission}
             onDelete={handleDeleteCommission}
+            onNotify={showToast}
+          />
+        ) : activeCategory === 'groups' ? (
+          <GroupsSection
+            groups={groups}
+            loading={loadingGroups}
+            effectiveRole={effectiveRole}
+            isAdmin={isAdmin}
+            hasUser={Boolean(user)}
+            branding={branding}
+            companyInfo={companyInfo}
+            currencyMode={currencyMode}
+            onChangeCurrency={setCurrencyMode}
+            onAddGroup={() => {
+              setEditingGroup(null);
+              setGroupModalOpen(true);
+            }}
+            onEditGroup={(group) => {
+              setEditingGroup(group);
+              setGroupModalOpen(true);
+            }}
+            onDeleteGroup={(group) => setDeleteGroupTarget(group)}
+            onSignIn={handleSignIn}
             onNotify={showToast}
           />
         ) : activeCategory !== 'visa' && activeCategory !== 'commissions' ? (
@@ -2459,6 +2792,29 @@ export default function App() {
         busy={deletingVisa}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      <GroupFormModal
+        open={groupModalOpen}
+        editingGroup={editingGroup}
+        saving={savingGroup}
+        onClose={() => {
+          setGroupModalOpen(false);
+          setEditingGroup(null);
+        }}
+        onSave={handleSaveGroup}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteGroupTarget)}
+        title="حذف الكروب السياحي"
+        message={`هل أنت متأكد من حذف «${deleteGroupTarget?.title || ''}»؟ سيتم حذفه فوراً لدى الإدارة والعملاء.`}
+        confirmLabel="نعم، احذف"
+        cancelLabel="إلغاء"
+        destructive
+        busy={deletingGroup}
+        onConfirm={handleConfirmDeleteGroup}
+        onCancel={() => setDeleteGroupTarget(null)}
       />
 
       <SettingsModal

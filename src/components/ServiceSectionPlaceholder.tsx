@@ -1,4 +1,4 @@
-import { Compass, ExternalLink, Hotel, MapPin, Phone, Plane, type LucideIcon } from 'lucide-react';
+import { ExternalLink, Hotel, MapPin, Phone, Plane, type LucideIcon } from 'lucide-react';
 import {
   getContrastingTextColor,
   isSafeHttpUrl,
@@ -15,7 +15,7 @@ interface CategoryMeta {
   highlights: string[];
 }
 
-const CATEGORY_CONTENT: Record<Exclude<ServiceCategory, 'visa' | 'commissions'>, CategoryMeta> = {
+const CATEGORY_CONTENT: Record<Exclude<ServiceCategory, 'visa' | 'commissions' | 'groups'>, CategoryMeta> = {
   flights: {
     title: 'قسم الطيران',
     subtitle: 'حجوزات التذاكر وتجييك الرحلات',
@@ -40,22 +40,10 @@ const CATEGORY_CONTENT: Record<Exclude<ServiceCategory, 'visa' | 'commissions'>,
       'أسعار تنافسية وتأكيد سريع للحجوزات',
     ],
   },
-  groups: {
-    title: 'قسم الكروبات السياحية',
-    subtitle: 'البرامج والرحلات الجماعية المنظمة',
-    description:
-      'تم تجهيز هذه الخانة لعرض جداول الكروبات السياحية والرحلات الموسمية والمقاعد المتاحة قريباً. تواصل معنا الآن لمعرفة أقرب مواعيد الانطلاق والتفاصيل.',
-    Icon: Compass,
-    highlights: [
-      'رحلات جماعية منظمة لأهم الوجهات السياحية',
-      'برامج شاملة التذاكر والفنادق والجولات',
-      'حجوزات مباشرة للمسافرين والشركات',
-    ],
-  },
 };
 
 interface ServiceSectionPlaceholderProps {
-  category: Exclude<ServiceCategory, 'visa' | 'commissions'>;
+  category: Exclude<ServiceCategory, 'visa' | 'commissions' | 'groups'>;
   branding: BrandingSettings;
   companyInfo: CompanySettings;
   onOpenCompanyInfo: () => void;

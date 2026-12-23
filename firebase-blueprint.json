@@ -409,6 +409,105 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GroupPublic": {
+      "title": "GroupPublic",
+      "description": "Publicly readable group tour package info with zero pricing fields.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "destination": { "type": "string", "maxLength": 120 },
+        "days": { "type": "string", "maxLength": 80 },
+        "hotelName": { "type": "string", "maxLength": 140 },
+        "hotelLocationUrl": { "type": "string", "maxLength": 500 },
+        "extraTours": { "type": "string", "maxLength": 2500 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "destination",
+        "days",
+        "hotelName",
+        "hotelLocationUrl",
+        "extraTours",
+        "notes",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GroupAdminPrice": {
+      "title": "GroupAdminPrice",
+      "description": "Confidential full group pricing accessible strictly to verified admins.",
+      "type": "object",
+      "properties": {
+        "adminCost": { "type": "string", "maxLength": 80 },
+        "settlement": { "type": "string", "maxLength": 80 },
+        "selling": { "type": "string", "maxLength": 80 },
+        "single": { "type": "string", "maxLength": 80 },
+        "traveler": { "type": "string", "maxLength": 80 },
+        "travelerSingle": { "type": "string", "maxLength": 80 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "adminCost",
+        "settlement",
+        "selling",
+        "single",
+        "traveler",
+        "travelerSingle",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "GroupCompanyPrice": {
+      "title": "GroupCompanyPrice",
+      "description": "Group rates for approved partner companies (labeled تسديد, مبيع, سعر السنكل).",
+      "type": "object",
+      "properties": {
+        "settlement": { "type": "string", "maxLength": 80 },
+        "selling": { "type": "string", "maxLength": 80 },
+        "single": { "type": "string", "maxLength": 80 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settlement", "selling", "single", "updatedBy", "updatedAt"]
+    },
+    "GroupTravelerPrice": {
+      "title": "GroupTravelerPrice",
+      "description": "Group rates for travelers (labeled السعر, سعر السنكل).",
+      "type": "object",
+      "properties": {
+        "traveler": { "type": "string", "maxLength": 80 },
+        "single": { "type": "string", "maxLength": 80 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["traveler", "single", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -431,6 +530,22 @@
     "/commissions/{commissionId}": {
       "schema": { "$ref": "#/entities/CommissionRule" },
       "description": "Company-exclusive commissions readable strictly by verified admins and approved companies."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupPublic" },
+      "description": "Publicly readable group tours without pricing."
+    },
+    "/groups_admin_prices/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupAdminPrice" },
+      "description": "Admin-only full group tour pricing including optional private cost."
+    },
+    "/groups_company_prices/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupCompanyPrice" },
+      "description": "Company group tour rates (تسديد, مبيع, سعر السنكل) readable by verified admins and approved companies."
+    },
+    "/groups_traveler_prices/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupTravelerPrice" },
+      "description": "Traveler group tour rates readable by verified admins and approved travelers."
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/ClientUser" },

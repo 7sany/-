@@ -39,6 +39,14 @@ export const FIELD_LIMITS = {
   commissionTitle: 140,
   commissionAmount: 80,
   commissionDetails: 2000,
+  groupTitle: 140,
+  groupDestination: 120,
+  groupDays: 80,
+  groupHotelName: 140,
+  groupHotelLocationUrl: 500,
+  groupExtraTours: 2500,
+  groupNotes: 2000,
+  groupPrice: 80,
 } as const;
 
 export const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
@@ -68,6 +76,48 @@ export interface CommissionDraftInput {
   category: CommissionCategory;
   details: string;
 }
+
+export interface GroupPublicFields {
+  title: string;
+  destination: string;
+  days: string;
+  hotelName: string;
+  hotelLocationUrl: string;
+  extraTours: string;
+  notes: string;
+}
+
+export interface GroupFields extends GroupPublicFields {
+  adminCost: string;
+  settlement: string; // تسديد (company)
+  selling: string; // مبيع (company)
+  single: string; // سعر السنكل (company)
+  traveler: string; // سعر المسافر
+  travelerSingle: string; // سعر السنكل للمسافر
+}
+
+export interface GroupRecord extends GroupFields {
+  id: string;
+  updatedBy?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const EMPTY_GROUP_FIELDS: GroupFields = {
+  title: '',
+  destination: '',
+  days: '',
+  hotelName: '',
+  hotelLocationUrl: '',
+  extraTours: '',
+  notes: '',
+  adminCost: '',
+  settlement: '',
+  selling: '',
+  single: '',
+  traveler: '',
+  travelerSingle: '',
+};
 
 export interface BannerAd {
   id: string;
@@ -644,5 +694,120 @@ export async function compressBannerImage(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+// ---------- Group Tours Helpers ----------
+export function sanitizeGroupFields(raw: Partial<Record<keyof GroupFields, unknown>>): GroupFields {
+  const rawLoc = clampStr(raw.hotelLocationUrl, FIELD_LIMITS.groupHotelLocationUrl);
+  const safeLoc = rawLoc ? normalizeMapUrl(rawLoc) : '';
+  return {
+    title: clampStr(raw.title, FIELD_LIMITS.groupTitle),
+    destination: clampStr(raw.destination, FIELD_LIMITS.groupDestination),
+    days: clampStr(raw.days, FIELD_LIMITS.groupDays),
+    hotelName: clampStr(raw.hotelName, FIELD_LIMITS.groupHotelName),
+    hotelLocationUrl: isSafeHttpUrl(safeLoc) ? safeLoc : '',
+    extraTours: clampStr(raw.extraTours, FIELD_LIMITS.groupExtraTours),
+    notes: clampStr(raw.notes, FIELD_LIMITS.groupNotes),
+    adminCost: clampStr(raw.adminCost, FIELD_LIMITS.groupPrice),
+    settlement: clampStr(raw.settlement, FIELD_LIMITS.groupPrice),
+    selling: clampStr(raw.selling, FIELD_LIMITS.groupPrice),
+    single: clampStr(raw.single, FIELD_LIMITS.groupPrice),
+    traveler: clampStr(raw.traveler, FIELD_LIMITS.groupPrice),
+    travelerSingle: clampStr(raw.travelerSingle, FIELD_LIMITS.groupPrice),
+  };
+}
+
+export function splitGroupPayload(fields: GroupFields) {
+  return {
+    publicData: {
+      title: fields.title,
+      destination: fields.destination,
+      days: fields.days,
+      hotelName: fields.hotelName,
+      hotelLocationUrl: fields.hotelLocationUrl,
+      extraTours: fields.extraTours,
+      notes: fields.notes,
+    },
+    adminPrice: {
+      adminCost: fields.adminCost,
+      settlement: fields.settlement,
+      selling: fields.selling,
+      single: fields.single,
+      traveler: fields.traveler,
+      travelerSingle: fields.travelerSingle,
+    },
+    companyPrice: {
+      settlement: fields.settlement,
+      selling: fields.selling,
+      single: fields.single,
+    },
+    travelerPrice: {
+      traveler: fields.traveler,
+      single: fields.travelerSingle,
+    },
+  };
+}
+
+export function buildGoogleSearchHotelUrl(hotelName: string, destination = ''): string {
+  const q = [hotelName.trim(), destination.trim()].filter(Boolean).join(' ');
+  if (!q) return '';
+  return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+}
+
+export function formatGroupTextForAudience(
+  g: GroupRecord,
+  audience: 'admin' | 'company' | 'traveler' | 'public',
+  options?: { currency?: CurrencyMode; exchangeRate?: number }
+): string {
+  const currency = options?.currency ?? 'USD';
+  const rate = options?.exchangeRate ?? 0;
+  const fmt = (raw: string, fallback = '—') => {
+    if (!raw) return fallback;
+    if (rate > 0) {
+      const amount = parseUsdAmount(raw);
+      if (amount !== null) {
+        const iqd = formatIqdFromUsd(amount, rate);
+        return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
+      }
+    }
+    return raw;
+  };
+
+  const lines = [g.title];
+  if (g.destination) lines.push(`الوجهة: ${g.destination}`);
+  if (g.days) lines.push(`عدد الأيام: ${g.days}`);
+
+  if (audience === 'admin') {
+    if (g.adminCost) lines.push(`التكلفة الخاصة: ${fmt(g.adminCost)}`);
+    if (g.settlement) lines.push(`تسديد: ${fmt(g.settlement)}`);
+    if (g.selling) lines.push(`مبيع: ${fmt(g.selling)}`);
+    if (g.single) lines.push(`سعر السنكل: ${fmt(g.single)}`);
+    if (g.traveler) lines.push(`سعر المسافر: ${fmt(g.traveler)}`);
+    if (g.travelerSingle) lines.push(`سنكل المسافر: ${fmt(g.travelerSingle)}`);
+  } else if (audience === 'company') {
+    // Deliberately labeled تسديد / مبيع / سعر السنكل without the word "للشركات"
+    if (g.settlement) lines.push(`تسديد: ${fmt(g.settlement)}`);
+    if (g.selling) lines.push(`مبيع: ${fmt(g.selling)}`);
+    if (g.single) lines.push(`سعر السنكل: ${fmt(g.single)}`);
+  } else if (audience === 'traveler') {
+    if (g.traveler) lines.push(`السعر: ${fmt(g.traveler)}`);
+    if (g.travelerSingle) lines.push(`سعر السنكل: ${fmt(g.travelerSingle)}`);
+  }
+
+  if (g.hotelName) {
+    lines.push(`الفندق: ${g.hotelName}`);
+    lines.push(`بحث عن الفندق في Google: ${buildGoogleSearchHotelUrl(g.hotelName, g.destination)}`);
+  }
+  if (g.hotelLocationUrl) {
+    lines.push(`موقع الفندق: ${g.hotelLocationUrl}`);
+  }
+  if (g.extraTours) {
+    lines.push(`جولات إضافية:\n${g.extraTours}`);
+  }
+  if (g.notes) {
+    lines.push(`ملاحظات: ${g.notes}`);
+  }
+  return lines.join('\n');
+}
+
 
 

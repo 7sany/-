@@ -327,6 +327,97 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidPublicGroup(data) {
+      return data.keys().hasAll([
+        'title',
+        'destination',
+        'days',
+        'hotelName',
+        'hotelLocationUrl',
+        'extraTours',
+        'notes',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title',
+        'destination',
+        'days',
+        'hotelName',
+        'hotelLocationUrl',
+        'extraTours',
+        'notes',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isBoundedStr(data.title, 1, 140) &&
+      isBoundedStr(data.destination, 0, 120) &&
+      isBoundedStr(data.days, 0, 80) &&
+      isBoundedStr(data.hotelName, 0, 140) &&
+      isValidMapUrl(data.hotelLocationUrl) &&
+      isBoundedStr(data.extraTours, 0, 2500) &&
+      isBoundedStr(data.notes, 0, 2000) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGroupAdminPrice(data) {
+      return data.keys().hasAll([
+        'adminCost',
+        'settlement',
+        'selling',
+        'single',
+        'traveler',
+        'travelerSingle',
+        'updatedBy',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'adminCost',
+        'settlement',
+        'selling',
+        'single',
+        'traveler',
+        'travelerSingle',
+        'updatedBy',
+        'updatedAt'
+      ]) &&
+      isBoundedStr(data.adminCost, 0, 80) &&
+      isBoundedStr(data.settlement, 0, 80) &&
+      isBoundedStr(data.selling, 0, 80) &&
+      isBoundedStr(data.single, 0, 80) &&
+      isBoundedStr(data.traveler, 0, 80) &&
+      isBoundedStr(data.travelerSingle, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGroupCompanyPrice(data) {
+      return data.keys().hasAll(['settlement', 'selling', 'single', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['settlement', 'selling', 'single', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.settlement, 0, 80) &&
+      isBoundedStr(data.selling, 0, 80) &&
+      isBoundedStr(data.single, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGroupTravelerPrice(data) {
+      return data.keys().hasAll(['traveler', 'single', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['traveler', 'single', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.traveler, 0, 80) &&
+      isBoundedStr(data.single, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
     // ---------- Connection Probe ----------
     match /test/connection {
       allow get: if true;
@@ -440,6 +531,81 @@ service cloud.firestore {
         && isAdmin();
 
       allow delete: if isSignedIn() && isValidId(commissionId) && isAdmin();
+    }
+
+    // ---------- Public Group Tours Catalog (Zero Pricing) ----------
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if request.query.limit <= 100;
+
+      allow create: if isSignedIn()
+        && isValidId(groupId)
+        && isValidPublicGroup(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(groupId)
+        && isValidPublicGroup(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'destination',
+          'days',
+          'hotelName',
+          'hotelLocationUrl',
+          'extraTours',
+          'notes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(groupId) && isAdmin();
+    }
+
+    // ---------- Confidential Admin-Only Group Prices ----------
+    match /groups_admin_prices/{groupId} {
+      allow get: if isValidId(groupId) && isAdmin();
+      allow list: if isAdmin() && request.query.limit <= 100;
+
+      allow create, update: if isSignedIn()
+        && isValidId(groupId)
+        && isValidGroupAdminPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(groupId) && isAdmin();
+    }
+
+    // ---------- Company Group Prices (تسديد / مبيع / سنكل) ----------
+    match /groups_company_prices/{groupId} {
+      allow get: if isValidId(groupId) && (isAdmin() || isApprovedCompany());
+      allow list: if (isAdmin() || isApprovedCompany()) && request.query.limit <= 100;
+
+      allow create, update: if isSignedIn()
+        && isValidId(groupId)
+        && isValidGroupCompanyPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(groupId) && isAdmin();
+    }
+
+    // ---------- Traveler Group Prices ----------
+    match /groups_traveler_prices/{groupId} {
+      allow get: if isValidId(groupId) && (isAdmin() || isApprovedTraveler());
+      allow list: if (isAdmin() || isApprovedTraveler()) && request.query.limit <= 100;
+
+      allow create, update: if isSignedIn()
+        && isValidId(groupId)
+        && isValidGroupTravelerPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(groupId) && isAdmin();
     }
 
     // ---------- Registered Client / Company Profiles (PII-Isolated) ----------
