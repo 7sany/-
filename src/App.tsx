@@ -96,6 +96,7 @@ import { ClientRegistrationModal } from './components/ClientRegistrationModal';
 import { CommissionsSection } from './components/CommissionsSection';
 import { CompanyInfoModal } from './components/CompanyInfoModal';
 import { ConfirmModal } from './components/ConfirmModal';
+import { FlightsSection } from './components/FlightsSection';
 import { GroupFormModal } from './components/GroupFormModal';
 import { GroupsSection } from './components/GroupsSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -179,7 +180,7 @@ export default function App() {
 
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
-  const [activeCategory, setActiveCategory] = useState<ServiceCategory>('visa');
+  const [activeCategory, setActiveCategory] = useState<ServiceCategory>('flights');
   const [currencyMode, setCurrencyMode] = useState<CurrencyMode>(() => getStoredCurrency());
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredTheme());
   const [searchQuery, setSearchQuery] = useState('');
@@ -383,7 +384,7 @@ export default function App() {
 
   useEffect(() => {
     if (!canViewCommissions && activeCategory === 'commissions') {
-      setActiveCategory('visa');
+      setActiveCategory('flights');
     }
   }, [canViewCommissions, activeCategory]);
 
@@ -2155,7 +2156,7 @@ export default function App() {
         >
           {(
             [
-              { id: 'flights' as ServiceCategory, label: t('الطيران', 'Flights'), sub: t('حجوزات وتجييك', 'Bookings & Check'), Icon: Plane },
+              { id: 'flights' as ServiceCategory, label: t('الطيران', 'Flights'), sub: t('بحث ومطارات', 'Search & Codes'), Icon: Plane },
               { id: 'hotels' as ServiceCategory, label: t('الفنادق', 'Hotels'), sub: t('إقامة وحجوزات', 'Stays & Bookings'), Icon: Hotel },
               { id: 'visa' as ServiceCategory, label: t('الفيزا', 'Visas'), sub: t(`${visas.length} متاحة`, `${visas.length} available`), Icon: FileText },
               { id: 'groups' as ServiceCategory, label: t('الكروبات', 'Groups'), sub: t(`${groups.length} متاحة`, `${groups.length} available`), Icon: Compass },
@@ -2243,6 +2244,12 @@ export default function App() {
             }}
             onDeleteGroup={(group) => setDeleteGroupTarget(group)}
             onSignIn={handleSignIn}
+            onNotify={showToast}
+          />
+        ) : activeCategory === 'flights' ? (
+          <FlightsSection
+            branding={branding}
+            companyInfo={companyInfo}
             onNotify={showToast}
           />
         ) : activeCategory !== 'visa' && activeCategory !== 'commissions' ? (
