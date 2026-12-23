@@ -65,6 +65,34 @@ service cloud.firestore {
       );
     }
 
+    function isValidMapUrl(val) {
+      return val is string && val.size() <= 500 && (
+        val.size() == 0 ||
+        val.matches('^https?://[^\\s]+$')
+      );
+    }
+
+    function isValidPhoneEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['label', 'number']) &&
+        entry.keys().hasOnly(['label', 'number']) &&
+        isBoundedStr(entry.label, 0, 60) &&
+        isBoundedStr(entry.number, 3, 30);
+    }
+
+    function isValidBannerImageUrl(val) {
+      return val is string && val.size() >= 32 && val.size() <= 450000 &&
+        val.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isValidBannerLinkUrl(val) {
+      return val is string && val.size() <= 500 && (
+        val.size() == 0 ||
+        val.matches('^https?://[^\\s]+$') ||
+        val.matches('^tel:\\+?[0-9]+$')
+      );
+    }
+
     // ---------- Entity Validation Blueprints ----------
     function isValidPublicVisa(data) {
       return data.keys().hasAll([
@@ -200,6 +228,73 @@ service cloud.firestore {
       isHexColor(data.accentColor) &&
       isValidId(data.updatedBy) &&
       data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCompanySettings(data) {
+      return data.keys().hasAll([
+        'locationUrl',
+        'locationLabel',
+        'phones',
+        'exchangeRate',
+        'rateUpdatedDate',
+        'updatedBy',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'locationUrl',
+        'locationLabel',
+        'phones',
+        'exchangeRate',
+        'rateUpdatedDate',
+        'updatedBy',
+        'updatedAt'
+      ]) &&
+      isValidMapUrl(data.locationUrl) &&
+      isBoundedStr(data.locationLabel, 0, 140) &&
+      data.phones is list &&
+      data.phones.size() <= 10 &&
+      (data.phones.size() == 0 || isValidPhoneEntry(data.phones[0])) &&
+      data.exchangeRate is number &&
+      data.exchangeRate >= 0 &&
+      data.exchangeRate <= 100000 &&
+      isBoundedStr(data.rateUpdatedDate, 0, 40) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBanner(data) {
+      return data.keys().hasAll([
+        'title',
+        'imageDataUrl',
+        'linkUrl',
+        'order',
+        'active',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title',
+        'imageDataUrl',
+        'linkUrl',
+        'order',
+        'active',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isBoundedStr(data.title, 0, 100) &&
+      isValidBannerImageUrl(data.imageDataUrl) &&
+      isValidBannerLinkUrl(data.linkUrl) &&
+      data.order is number &&
+      data.order >= 0 &&
+      data.order <= 1000 &&
+      data.active is bool &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
 
@@ -359,6 +454,64 @@ service cloud.firestore {
         && isAdmin();
 
       allow delete: if false;
+    }
+
+    // ---------- Global Company Info & Daily Exchange Rate (singleton doc) ----------
+    match /settings/company {
+      allow get: if true;
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidCompanySettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidCompanySettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'locationUrl',
+          'locationLabel',
+          'phones',
+          'exchangeRate',
+          'rateUpdatedDate',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if false;
+    }
+
+    // ---------- Home Screen Rotating Promotional Banners ----------
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if request.query.limit <= 50;
+
+      allow create: if isSignedIn()
+        && isValidId(bannerId)
+        && isValidBanner(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(bannerId)
+        && isValidBanner(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'imageDataUrl',
+          'linkUrl',
+          'order',
+          'active',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(bannerId) && isAdmin();
     }
 
     // ---------- Trusted Admin Registry ----------

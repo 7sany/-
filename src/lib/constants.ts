@@ -25,15 +25,72 @@ export const FIELD_LIMITS = {
   email: 160,
   phone: 40,
   commissionNote: 240,
+  locationUrl: 500,
+  locationLabel: 140,
+  phoneLabel: 60,
+  phoneNumber: 30,
+  maxPhones: 10,
+  maxExchangeRate: 100000,
+  rateUpdatedDate: 40,
+  bannerTitle: 100,
+  bannerImageDataUrl: 450000,
+  bannerLinkUrl: 500,
+  maxBanners: 10,
 } as const;
 
 export const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 export const VALID_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 export const VALID_LOGO_DATA_URL_REGEX = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+export const SAFE_HTTP_URL_REGEX = /^https?:\/\/[^\s]+$/i;
+export const SAFE_BANNER_LINK_REGEX = /^(https?:\/\/[^\s]+|tel:\+?[0-9]+)$/i;
+
+export type BannerLinkKind = 'url' | 'whatsapp' | 'tel';
+
+export interface BannerAd {
+  id: string;
+  title: string;
+  imageDataUrl: string;
+  linkUrl: string;
+  order: number;
+  active: boolean;
+  updatedBy?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface BannerDraftInput {
+  title: string;
+  imageDataUrl: string;
+  linkUrl: string;
+  active: boolean;
+}
 
 export type ClientAccountType = 'company' | 'traveler';
 export type ClientRole = 'pending' | 'company' | 'traveler' | 'blocked';
 export type EffectiveRole = 'admin' | 'company' | 'traveler' | 'pending' | 'blocked' | 'guest';
+export type ServiceCategory = 'flights' | 'hotels' | 'visa' | 'groups';
+export type CurrencyMode = 'USD' | 'IQD';
+
+export interface CompanyPhone {
+  label: string;
+  number: string;
+}
+
+export interface CompanySettings {
+  locationUrl: string;
+  locationLabel: string;
+  phones: CompanyPhone[];
+  exchangeRate: number; // IQD per 1 USD (0 = not configured)
+  rateUpdatedDate: string;
+}
+
+export const DEFAULT_COMPANY_SETTINGS: CompanySettings = {
+  locationUrl: '',
+  locationLabel: '',
+  phones: [],
+  exchangeRate: 0,
+  rateUpdatedDate: '',
+};
 
 export interface ClientProfile {
   uid: string;
@@ -86,13 +143,24 @@ export interface BrandingSettings {
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
+export const OLD_DEFAULT_SUBTITLE = 'نظام إدارة معلومات الفيزا — شركة سفير بغداد للسفر والسياحة';
+export const DEFAULT_SUBTITLE = 'شركة سفير بغداد للسفر والسياحة';
+
 export const DEFAULT_BRANDING: BrandingSettings = {
   brandTitle: 'Safir Visa AI',
-  brandSubtitle: 'نظام إدارة معلومات الفيزا — شركة سفير بغداد للسفر والسياحة',
+  brandSubtitle: DEFAULT_SUBTITLE,
   logoDataUrl: '',
   primaryColor: '#082653',
   accentColor: '#c9ad70',
 };
+
+export function normalizeBrandSubtitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === OLD_DEFAULT_SUBTITLE) {
+    return DEFAULT_SUBTITLE;
+  }
+  return raw;
+}
 
 export interface ColorPalette {
   id: string;
@@ -198,18 +266,33 @@ export function sanitizeDocId(raw: unknown): string {
 
 export function formatVisaTextForAudience(
   v: VisaRecord,
-  audience: 'admin' | 'company' | 'traveler' | 'public'
+  audience: 'admin' | 'company' | 'traveler' | 'public',
+  options?: { currency?: CurrencyMode; exchangeRate?: number }
 ): string {
+  const currency = options?.currency ?? 'USD';
+  const rate = options?.exchangeRate ?? 0;
+  const formatPriceLine = (raw: string, fallback = '—') => {
+    if (!raw) return fallback;
+    if (rate > 0) {
+      const amount = parseUsdAmount(raw);
+      if (amount !== null) {
+        const iqd = formatIqdFromUsd(amount, rate);
+        return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
+      }
+    }
+    return raw;
+  };
+
   const lines = [v.name, `الدولة: ${v.country || '—'}`];
 
   if (audience === 'admin') {
-    lines.push(`سعر التسديد: ${v.settlement || '—'}`);
-    lines.push(`سعر الشركات: ${v.companies || '—'}`);
-    lines.push(`سعر المسافر: ${v.traveler || '—'}`);
+    lines.push(`سعر التسديد: ${formatPriceLine(v.settlement)}`);
+    lines.push(`سعر الشركات: ${formatPriceLine(v.companies)}`);
+    lines.push(`سعر المسافر: ${formatPriceLine(v.traveler)}`);
   } else if (audience === 'company') {
-    lines.push(`سعر الشركات: ${v.companies || 'يُحدد عند الطلب'}`);
+    lines.push(`سعر الشركات: ${formatPriceLine(v.companies, 'يُحدد عند الطلب')}`);
   } else if (audience === 'traveler') {
-    lines.push(`السعر: ${v.traveler || 'يُحدد عند الطلب'}`);
+    lines.push(`السعر: ${formatPriceLine(v.traveler, 'يُحدد عند الطلب')}`);
   }
 
   lines.push(`المتطلبات:\n${v.requirements || '—'}`);
@@ -325,3 +408,218 @@ export function applyThemeToDocument(mode: ThemeMode) {
   const isDark = mode === 'dark' || (mode === 'system' && prefersDark);
   document.documentElement.classList.toggle('dark', isDark);
 }
+
+// ---------- Company Info, Phone & WhatsApp Helpers ----------
+export function isSafeHttpUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return trimmed.length > 0 && trimmed.length <= FIELD_LIMITS.locationUrl && SAFE_HTTP_URL_REGEX.test(trimmed);
+}
+
+export function normalizeMapUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, FIELD_LIMITS.locationUrl);
+  return `https://${trimmed}`.slice(0, FIELD_LIMITS.locationUrl);
+}
+
+export function normalizeArabicDigits(input: string): string {
+  return input
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+export function formatTelHref(rawPhone: string): string {
+  const normalized = normalizeArabicDigits(rawPhone).trim();
+  const hasPlus = normalized.startsWith('+');
+  const digits = normalized.replace(/\D/g, '');
+  if (!digits) return '#';
+  return `tel:${hasPlus ? '+' : ''}${digits}`;
+}
+
+export function formatWhatsAppHref(rawPhone: string): string {
+  const normalized = normalizeArabicDigits(rawPhone).trim();
+  let digits = normalized.replace(/\D/g, '');
+  if (!digits) return '#';
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('07') && digits.length === 11) {
+    // Standard Iraqi mobile format: 07XXXXXXXXX -> 9647XXXXXXXXX
+    digits = `964${digits.slice(1)}`;
+  } else if (digits.startsWith('7') && digits.length === 10) {
+    digits = `964${digits}`;
+  }
+  return `https://wa.me/${digits}`;
+}
+
+// ---------- USD / IQD Currency Conversion Helpers ----------
+export function parseUsdAmount(raw: string): number | null {
+  const normalized = normalizeArabicDigits(raw).trim();
+  if (!normalized) return null;
+  // Skip ranges like "100-150$" or "100 إلى 150"
+  if (/\d\s*[-–—~]\s*\d/.test(normalized) || /إلى|الى|\bto\b/i.test(normalized)) {
+    return null;
+  }
+  const matches = normalized.replace(/,/g, '').match(/\d+(?:\.\d+)?/g);
+  if (!matches || matches.length !== 1) return null;
+  const val = Number.parseFloat(matches[0]);
+  if (!Number.isFinite(val) || val < 0 || val > 1000000) return null;
+  return val;
+}
+
+export function formatIqdNumber(amount: number): string {
+  return Math.round(amount).toLocaleString('en-US');
+}
+
+export function formatIqdFromUsd(amountUsd: number, ratePerUsd: number): string {
+  if (!Number.isFinite(ratePerUsd) || ratePerUsd <= 0) return '';
+  return `${formatIqdNumber(amountUsd * ratePerUsd)} د.ع`;
+}
+
+export function formatPriceForDisplay(
+  raw: string,
+  currency: CurrencyMode,
+  exchangeRate: number,
+  fallback = '—'
+): { primary: string; secondary: string | null } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { primary: fallback, secondary: null };
+  if (exchangeRate > 0) {
+    const amount = parseUsdAmount(trimmed);
+    if (amount !== null) {
+      const iqd = formatIqdFromUsd(amount, exchangeRate);
+      if (currency === 'IQD') {
+        return { primary: iqd, secondary: trimmed };
+      }
+      return { primary: trimmed, secondary: iqd };
+    }
+  }
+  return { primary: trimmed, secondary: null };
+}
+
+export function getStoredCurrency(): CurrencyMode {
+  try {
+    const val = localStorage.getItem('safir_currency_mode');
+    if (val === 'IQD' || val === 'USD') return val;
+  } catch {
+    // ignore storage errors
+  }
+  return 'USD';
+}
+
+export function saveStoredCurrency(mode: CurrencyMode) {
+  try {
+    localStorage.setItem('safir_currency_mode', mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// ---------- Home Screen Banner Helpers ----------
+export function isSafeBannerLink(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  return trimmed.length <= FIELD_LIMITS.bannerLinkUrl && SAFE_BANNER_LINK_REGEX.test(trimmed);
+}
+
+export function buildBannerLinkUrl(kind: BannerLinkKind, rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return '';
+  if (kind === 'tel') {
+    const normalized = normalizeArabicDigits(trimmed);
+    const hasPlus = normalized.startsWith('+');
+    const digits = normalized.replace(/\D/g, '');
+    if (digits.length < 3) return '';
+    return `tel:${hasPlus ? '+' : ''}${digits}`.slice(0, FIELD_LIMITS.bannerLinkUrl);
+  }
+  if (kind === 'whatsapp') {
+    if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, FIELD_LIMITS.bannerLinkUrl);
+    const waHref = formatWhatsAppHref(trimmed);
+    return waHref === '#' ? '' : waHref.slice(0, FIELD_LIMITS.bannerLinkUrl);
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed.slice(0, FIELD_LIMITS.bannerLinkUrl);
+  }
+  // If user pasted a bare phone number in URL mode, route smoothly to WhatsApp
+  const cleanDigits = normalizeArabicDigits(trimmed).replace(/[\s\-()]/g, '');
+  if (/^\+?\d{7,15}$/.test(cleanDigits)) {
+    const waHref = formatWhatsAppHref(cleanDigits);
+    return waHref === '#' ? '' : waHref.slice(0, FIELD_LIMITS.bannerLinkUrl);
+  }
+  return `https://${trimmed}`.slice(0, FIELD_LIMITS.bannerLinkUrl);
+}
+
+export function detectBannerLinkInput(linkUrl: string): { kind: BannerLinkKind; value: string } {
+  const trimmed = linkUrl.trim();
+  if (!trimmed) return { kind: 'whatsapp', value: '' };
+  if (/^tel:/i.test(trimmed)) {
+    return { kind: 'tel', value: trimmed.replace(/^tel:/i, '') };
+  }
+  if (/^https?:\/\/wa\.me\//i.test(trimmed)) {
+    return { kind: 'whatsapp', value: trimmed.replace(/^https?:\/\/wa\.me\//i, '') };
+  }
+  return { kind: 'url', value: trimmed };
+}
+
+export async function compressBannerImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('تعذّر قراءة ملف الصورة.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('ملف الصورة غير صالح.'));
+      img.onload = () => {
+        const attempts = [
+          { maxW: 1200, maxH: 520, q: 0.82 },
+          { maxW: 1024, maxH: 460, q: 0.74 },
+          { maxW: 860, maxH: 400, q: 0.66 },
+        ];
+
+        for (const { maxW, maxH, q } of attempts) {
+          let width = img.naturalWidth || maxW;
+          let height = img.naturalHeight || maxH;
+          if (width > maxW || height > maxH) {
+            const ratio = Math.min(maxW / width, maxH / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('المتصفح لا يدعم ضغط الصورة.'));
+            return;
+          }
+          ctx.clearRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+
+          let dataUrl = canvas.toDataURL('image/webp', q);
+          if (!dataUrl.startsWith('data:image/webp;base64,')) {
+            dataUrl = canvas.toDataURL('image/jpeg', q);
+          }
+          if (
+            dataUrl.length <= FIELD_LIMITS.bannerImageDataUrl &&
+            VALID_LOGO_DATA_URL_REGEX.test(dataUrl)
+          ) {
+            resolve(dataUrl);
+            return;
+          }
+          const jpegFallback = canvas.toDataURL('image/jpeg', Math.max(0.55, q - 0.1));
+          if (
+            jpegFallback.length <= FIELD_LIMITS.bannerImageDataUrl &&
+            VALID_LOGO_DATA_URL_REGEX.test(jpegFallback)
+          ) {
+            resolve(jpegFallback);
+            return;
+          }
+        }
+
+        reject(new Error('حجم صورة الإعلان كبير جداً حتى بعد الضغط. يرجى اختيار صورة أصغر.'));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+

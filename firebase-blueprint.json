@@ -265,6 +265,102 @@
           "maxLength": 160
         }
       }
+    },
+    "CompanySettings": {
+      "title": "CompanySettings",
+      "description": "Global company contact details (location link, phone numbers) and daily USD to IQD exchange rate synced across all viewers.",
+      "type": "object",
+      "properties": {
+        "locationUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "locationLabel": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "phones": {
+          "type": "array",
+          "description": "Up to 10 company phone entries ({ label, number })."
+        },
+        "exchangeRate": {
+          "type": "number",
+          "description": "IQD per 1 USD (0 means disabled/not configured, max 100000)."
+        },
+        "rateUpdatedDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "locationUrl",
+        "locationLabel",
+        "phones",
+        "exchangeRate",
+        "rateUpdatedDate",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "BannerAd": {
+      "title": "BannerAd",
+      "description": "Home screen rotating promotional banner image with optional click-through link (https, http, or tel) managed by admins.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "linkUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "order": {
+          "type": "number",
+          "description": "Sort order from 0 to 1000."
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "imageDataUrl",
+        "linkUrl",
+        "order",
+        "active",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -291,6 +387,14 @@
     "/settings/branding": {
       "schema": { "$ref": "#/entities/BrandingSettings" },
       "description": "Global branding document publicly readable; writable only by verified admins."
+    },
+    "/settings/company": {
+      "schema": { "$ref": "#/entities/CompanySettings" },
+      "description": "Global company contact info and daily USD/IQD exchange rate; publicly readable, writable only by verified admins."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/BannerAd" },
+      "description": "Home screen rotating advertisement banners; publicly readable, writable only by verified admins."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },

@@ -15,14 +15,20 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  ArrowLeftRight,
   Building2,
   Check,
+  Compass,
   Copy,
   Edit3,
+  FileText,
   Globe,
+  Hotel,
   Lock,
   LogIn,
   LogOut,
+  Phone,
+  Plane,
   Plus,
   Search,
   Settings,
@@ -34,6 +40,7 @@ import {
 import {
   ADMIN_EMAIL,
   DEFAULT_BRANDING,
+  DEFAULT_COMPANY_SETTINGS,
   DEFAULT_LOGO_PATH,
   FIELD_LIMITS,
   HEX_COLOR_REGEX,
@@ -41,17 +48,29 @@ import {
   VALID_LOGO_DATA_URL_REGEX,
   applyThemeToDocument,
   darkenHex,
+  formatIqdNumber,
+  formatPriceForDisplay,
   formatVisaTextForAudience,
   getContrastingTextColor,
+  getStoredCurrency,
   getStoredTheme,
+  isSafeHttpUrl,
+  normalizeBrandSubtitle,
   sanitizeDocId,
   sanitizeVisaFields,
+  saveStoredCurrency,
   saveStoredTheme,
   splitVisaPayload,
+  type BannerAd,
+  type BannerDraftInput,
   type BrandingSettings,
   type ClientProfile,
   type ClientRole,
+  type CompanyPhone,
+  type CompanySettings,
+  type CurrencyMode,
   type EffectiveRole,
+  type ServiceCategory,
   type ThemeMode,
   type VisaFields,
   type VisaRecord,
@@ -65,10 +84,13 @@ import {
   signInAdminWithGoogle,
   signOutAdmin,
 } from './lib/firebase';
+import { BannerCarousel } from './components/BannerCarousel';
 import { ClientRegistrationModal } from './components/ClientRegistrationModal';
+import { CompanyInfoModal } from './components/CompanyInfoModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ServiceSectionPlaceholder } from './components/ServiceSectionPlaceholder';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { VisaFormModal } from './components/VisaFormModal';
 
@@ -104,8 +126,15 @@ export default function App() {
   const [updatingClientUid, setUpdatingClientUid] = useState<string | null>(null);
 
   const [branding, setBranding] = useState<BrandingSettings>(DEFAULT_BRANDING);
+  const [companyInfo, setCompanyInfo] = useState<CompanySettings>(DEFAULT_COMPANY_SETTINGS);
+  const [companyInfoOpen, setCompanyInfoOpen] = useState(false);
+  const [savingCompanyInfo, setSavingCompanyInfo] = useState(false);
+  const [banners, setBanners] = useState<BannerAd[]>([]);
+  const [savingBanner, setSavingBanner] = useState(false);
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
+  const [activeCategory, setActiveCategory] = useState<ServiceCategory>('visa');
+  const [currencyMode, setCurrencyMode] = useState<CurrencyMode>(() => getStoredCurrency());
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredTheme());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -149,6 +178,10 @@ export default function App() {
     media.addEventListener('change', handler);
     return () => media.removeEventListener('change', handler);
   }, [themeMode]);
+
+  useEffect(() => {
+    saveStoredCurrency(currencyMode);
+  }, [currencyMode]);
 
   // Sync brand colors from Firestore settings to CSS variables
   useEffect(() => {
@@ -483,12 +516,13 @@ export default function App() {
           return;
         }
         const data = snap.data();
+        const rawSubtitle = String(data.brandSubtitle ?? DEFAULT_BRANDING.brandSubtitle).slice(
+          0,
+          FIELD_LIMITS.brandSubtitle
+        );
         setBranding({
           brandTitle: String(data.brandTitle || DEFAULT_BRANDING.brandTitle).slice(0, FIELD_LIMITS.brandTitle),
-          brandSubtitle: String(data.brandSubtitle ?? DEFAULT_BRANDING.brandSubtitle).slice(
-            0,
-            FIELD_LIMITS.brandSubtitle
-          ),
+          brandSubtitle: normalizeBrandSubtitle(rawSubtitle),
           logoDataUrl:
             typeof data.logoDataUrl === 'string' &&
             data.logoDataUrl.length <= FIELD_LIMITS.logoDataUrl &&
@@ -510,6 +544,105 @@ export default function App() {
           handleFirestoreError(error, OperationType.GET, brandingPath);
         } catch {
           // Fallback to default branding
+        }
+      }
+    );
+
+    return unsubscribe;
+  }, []);
+
+  // Live Firestore listener for company contact info & daily USD/IQD exchange rate
+  useEffect(() => {
+    const companyPath = 'settings/company';
+    const unsubscribe = onSnapshot(
+      doc(db, 'settings', 'company'),
+      (snap) => {
+        if (!snap.exists()) {
+          setCompanyInfo(DEFAULT_COMPANY_SETTINGS);
+          return;
+        }
+        const data = snap.data();
+        const rawPhones = Array.isArray(data.phones) ? data.phones : [];
+        const phones: CompanyPhone[] = rawPhones
+          .slice(0, FIELD_LIMITS.maxPhones)
+          .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null)
+          .map((p) => ({
+            label: String(p.label ?? '').slice(0, FIELD_LIMITS.phoneLabel),
+            number: String(p.number ?? '').slice(0, FIELD_LIMITS.phoneNumber),
+          }))
+          .filter((p) => p.number.trim().length >= 3);
+
+        const rawRate = typeof data.exchangeRate === 'number' && Number.isFinite(data.exchangeRate)
+          ? data.exchangeRate
+          : 0;
+        const safeRate = rawRate > 0 && rawRate <= FIELD_LIMITS.maxExchangeRate ? rawRate : 0;
+        const rawUrl = typeof data.locationUrl === 'string' ? data.locationUrl : '';
+
+        setCompanyInfo({
+          locationUrl: isSafeHttpUrl(rawUrl) ? rawUrl : '',
+          locationLabel: String(data.locationLabel ?? '').slice(0, FIELD_LIMITS.locationLabel),
+          phones,
+          exchangeRate: safeRate,
+          rateUpdatedDate: String(data.rateUpdatedDate ?? '').slice(0, FIELD_LIMITS.rateUpdatedDate),
+        });
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, companyPath);
+        } catch {
+          // Fallback to default company settings
+        }
+      }
+    );
+
+    return unsubscribe;
+  }, []);
+
+  // Live Firestore listener for home screen rotating banners
+  useEffect(() => {
+    const bannersPath = 'banners';
+    const q = query(collection(db, bannersPath), limit(20));
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const items: BannerAd[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const imageDataUrl =
+              typeof data.imageDataUrl === 'string' &&
+              data.imageDataUrl.length <= FIELD_LIMITS.bannerImageDataUrl &&
+              VALID_LOGO_DATA_URL_REGEX.test(data.imageDataUrl)
+                ? data.imageDataUrl
+                : '';
+            const rawOrder = typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 0;
+            return {
+              id: d.id,
+              title: String(data.title ?? '').slice(0, FIELD_LIMITS.bannerTitle),
+              imageDataUrl,
+              linkUrl: typeof data.linkUrl === 'string' ? data.linkUrl.slice(0, FIELD_LIMITS.bannerLinkUrl) : '',
+              order: rawOrder,
+              active: Boolean(data.active),
+              updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+              createdAt: data.createdAt ?? null,
+              updatedAt: data.updatedAt ?? null,
+            };
+          })
+          .filter((b) => Boolean(b.imageDataUrl));
+
+        items.sort((a, b) => {
+          if (a.order !== b.order) return a.order - b.order;
+          const aTime = a.updatedAt?.toMillis?.() ?? 0;
+          const bTime = b.updatedAt?.toMillis?.() ?? 0;
+          return bTime - aTime;
+        });
+
+        setBanners(items);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, bannersPath);
+        } catch {
+          // Structured error logged
         }
       }
     );
@@ -961,12 +1094,197 @@ export default function App() {
     }
   };
 
+  const handleSaveCompanyInfo = async (next: CompanySettings) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast('سجّل دخول الإدارة أولاً لتحديث معلومات الشركة وسعر الدولار.', 'error');
+      return;
+    }
+
+    const safeUrl = isSafeHttpUrl(next.locationUrl) ? next.locationUrl.trim() : '';
+    const safePhones: CompanyPhone[] = next.phones
+      .slice(0, FIELD_LIMITS.maxPhones)
+      .map((p) => ({
+        label: p.label.trim().slice(0, FIELD_LIMITS.phoneLabel),
+        number: p.number.trim().slice(0, FIELD_LIMITS.phoneNumber),
+      }))
+      .filter((p) => p.number.length >= 3);
+
+    const safeRate =
+      Number.isFinite(next.exchangeRate) &&
+      next.exchangeRate > 0 &&
+      next.exchangeRate <= FIELD_LIMITS.maxExchangeRate
+        ? Number(next.exchangeRate.toFixed(4))
+        : 0;
+
+    setSavingCompanyInfo(true);
+    try {
+      await setDoc(doc(db, 'settings', 'company'), {
+        locationUrl: safeUrl,
+        locationLabel: next.locationLabel.trim().slice(0, FIELD_LIMITS.locationLabel),
+        phones: safePhones,
+        exchangeRate: safeRate,
+        rateUpdatedDate: next.rateUpdatedDate.trim().slice(0, FIELD_LIMITS.rateUpdatedDate),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      showToast('تم حفظ معلومات الشركة وسعر الدولار ومزامنتها للجميع.');
+      setSettingsOpen(false);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.WRITE, 'settings/company');
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingCompanyInfo(false);
+    }
+  };
+
+  const handleSaveBanner = async (draft: BannerDraftInput, editingId?: string) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast('صلاحية الإدارة مطلوبة لإدارة صور الإعلانات.', 'error');
+      return;
+    }
+
+    const bannerId = editingId ?? `b_${Date.now()}`;
+    const existingBanner = editingId ? banners.find((b) => b.id === editingId) : undefined;
+    const nextOrder = existingBanner
+      ? existingBanner.order
+      : banners.length > 0
+      ? Math.min(1000, Math.max(...banners.map((b) => b.order)) + 1)
+      : 0;
+
+    setSavingBanner(true);
+    try {
+      const ref = doc(db, 'banners', bannerId);
+      if (editingId && existingBanner) {
+        await updateDoc(ref, {
+          title: draft.title.trim().slice(0, FIELD_LIMITS.bannerTitle),
+          imageDataUrl: draft.imageDataUrl,
+          linkUrl: draft.linkUrl.trim().slice(0, FIELD_LIMITS.bannerLinkUrl),
+          order: nextOrder,
+          active: draft.active,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        showToast('تم تحديث الإعلان بنجاح.');
+      } else {
+        await setDoc(ref, {
+          title: draft.title.trim().slice(0, FIELD_LIMITS.bannerTitle),
+          imageDataUrl: draft.imageDataUrl,
+          linkUrl: draft.linkUrl.trim().slice(0, FIELD_LIMITS.bannerLinkUrl),
+          order: nextOrder,
+          active: draft.active,
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        showToast('تمت إضافة الإعلان للواجهة الرئيسية.');
+      }
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(
+          error,
+          editingId ? OperationType.UPDATE : OperationType.CREATE,
+          `banners/${bannerId}`
+        );
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingBanner(false);
+    }
+  };
+
+  const handleToggleBannerActive = async (banner: BannerAd) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) return;
+    setSavingBanner(true);
+    try {
+      await updateDoc(doc(db, 'banners', banner.id), {
+        active: !banner.active,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(!banner.active ? 'تم إظهار الإعلان في الواجهة.' : 'تم إخفاء الإعلان مؤقتاً.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.UPDATE, `banners/${banner.id}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingBanner(false);
+    }
+  };
+
+  const handleMoveBanner = async (bannerId: string, direction: 'up' | 'down') => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) return;
+    const idx = banners.findIndex((b) => b.id === bannerId);
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= banners.length) return;
+
+    const reordered = [...banners];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(targetIdx, 0, moved);
+
+    setSavingBanner(true);
+    try {
+      const batch = writeBatch(db);
+      reordered.forEach((b, orderVal) => {
+        batch.update(doc(db, 'banners', b.id), {
+          order: orderVal,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      showToast('تم تحديث ترتيب الإعلانات.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.UPDATE, 'banners');
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingBanner(false);
+    }
+  };
+
+  const handleDeleteBanner = async (bannerId: string) => {
+    if (!isAdmin) return;
+    setSavingBanner(true);
+    try {
+      await deleteDoc(doc(db, 'banners', bannerId));
+      showToast('تم حذف الإعلان.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.DELETE, `banners/${bannerId}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingBanner(false);
+    }
+  };
+
   const handleCopyVisa = async (
     visa: VisaRecord,
     audience: 'admin' | 'company' | 'traveler' | 'public',
     keySuffix: string
   ) => {
-    const text = formatVisaTextForAudience(visa, audience);
+    const text = formatVisaTextForAudience(visa, audience, {
+      currency: currencyMode,
+      exchangeRate: companyInfo.exchangeRate,
+    });
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(`${visa.id}_${keySuffix}`);
@@ -1183,6 +1501,15 @@ export default function App() {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCompanyInfoOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/25 bg-white/15 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/25 sm:text-sm"
+            >
+              <Phone className="h-4 w-4 shrink-0" />
+              <span>معلومات الشركة</span>
+            </button>
+
             <PWAInstallButton variant="header" />
 
             <button
@@ -1266,6 +1593,71 @@ export default function App() {
           </div>
         ) : null}
 
+        {/* Home Screen Rotating Promotional Banners (5s timer) */}
+        <BannerCarousel
+          banners={banners}
+          isAdmin={isAdmin}
+          onManageBanners={() => openSettings('banners')}
+        />
+
+        {/* Four Main Service Categories Navigation */}
+        <nav
+          aria-label="أقسام الشركة"
+          className="mb-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+        >
+          {(
+            [
+              { id: 'flights' as ServiceCategory, label: 'الطيران', sub: 'حجوزات وتجييك', Icon: Plane },
+              { id: 'hotels' as ServiceCategory, label: 'الفنادق', sub: 'إقامة وحجوزات', Icon: Hotel },
+              { id: 'visa' as ServiceCategory, label: 'الفيزا', sub: `${visas.length} متاحة`, Icon: FileText },
+              { id: 'groups' as ServiceCategory, label: 'الكروبات', sub: 'رحلات سياحية', Icon: Compass },
+            ] as const
+          ).map(({ id, label, sub, Icon }) => {
+            const active = activeCategory === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveCategory(id)}
+                className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 text-right transition ${
+                  active
+                    ? 'brand-primary-bg border-transparent text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-[#082653] hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#101c30] dark:text-slate-100 dark:hover:border-slate-700 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                    active ? 'bg-white/15 text-white' : 'bg-slate-100 text-[#082653] dark:bg-slate-800 dark:text-sky-300'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="font-display block text-sm font-extrabold sm:text-base">
+                    {label}
+                  </span>
+                  <span
+                    className={`block truncate text-[11px] ${
+                      active ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {sub}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {activeCategory !== 'visa' ? (
+          <ServiceSectionPlaceholder
+            category={activeCategory}
+            branding={branding}
+            companyInfo={companyInfo}
+            onOpenCompanyInfo={() => setCompanyInfoOpen(true)}
+          />
+        ) : (
+        <>
         {/* Toolbar */}
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative flex-1">
@@ -1338,26 +1730,59 @@ export default function App() {
             ) : null}
           </div>
 
-          <div>
-            {effectiveRole === 'admin' ? (
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                الإدارة — عرض وتعديل جميع الأسعار (التسديد · الشركات · المسافرين)
-              </span>
-            ) : effectiveRole === 'company' ? (
-              <span className="font-semibold text-blue-700 dark:text-sky-400">
-                حساب شركة معتمدة ({clientProfile?.companyName}) — أسعار الشركات
-              </span>
-            ) : effectiveRole === 'traveler' ? (
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                حساب مسافر معتمد ({clientProfile?.companyName}) — أسعار المسافرين
-              </span>
-            ) : effectiveRole === 'pending' ? (
-              <span>بانتظار موافقة الإدارة لعرض الأسعار</span>
-            ) : effectiveRole === 'blocked' ? (
-              <span className="text-red-600 dark:text-red-400">حساب موقوف</span>
-            ) : (
-              <span>الأسعار تظهر بعد تسجيل الدخول وموافقة الإدارة</span>
-            )}
+          <div className="flex flex-wrap items-center gap-3">
+            {companyInfo.exchangeRate > 0 ? (
+              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-[#101c30]">
+                <ArrowLeftRight className="mr-1.5 h-3.5 w-3.5 text-slate-400" />
+                <button
+                  type="button"
+                  onClick={() => setCurrencyMode('USD')}
+                  className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    currencyMode === 'USD'
+                      ? 'brand-primary-bg text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  دولار ($)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrencyMode('IQD')}
+                  className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                    currencyMode === 'IQD'
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  عراقي (د.ع)
+                </button>
+                <span className="tabular-nums hidden px-2 text-[11px] text-slate-400 sm:inline dark:text-slate-500">
+                  100$ = {formatIqdNumber(companyInfo.exchangeRate * 100)}
+                </span>
+              </div>
+            ) : null}
+
+            <div>
+              {effectiveRole === 'admin' ? (
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  الإدارة — عرض وتعديل جميع الأسعار (التسديد · الشركات · المسافرين)
+                </span>
+              ) : effectiveRole === 'company' ? (
+                <span className="font-semibold text-blue-700 dark:text-sky-400">
+                  حساب شركة معتمدة ({clientProfile?.companyName}) — أسعار الشركات
+                </span>
+              ) : effectiveRole === 'traveler' ? (
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  حساب مسافر معتمد ({clientProfile?.companyName}) — أسعار المسافرين
+                </span>
+              ) : effectiveRole === 'pending' ? (
+                <span>بانتظار موافقة الإدارة لعرض الأسعار</span>
+              ) : effectiveRole === 'blocked' ? (
+                <span className="text-red-600 dark:text-red-400">حساب موقوف</span>
+              ) : (
+                <span>الأسعار تظهر بعد تسجيل الدخول وموافقة الإدارة</span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1437,14 +1862,16 @@ export default function App() {
                 {filteredVisas.map((visa) => {
                   const isActive = selectedVisa?.id === visa.id;
                   const metaPrices: string[] = [];
+                  const fmtList = (raw: string) =>
+                    formatPriceForDisplay(raw, currencyMode, companyInfo.exchangeRate).primary;
                   if (effectiveRole === 'admin') {
-                    if (visa.settlement) metaPrices.push(`التسديد: ${visa.settlement}`);
-                    if (visa.companies) metaPrices.push(`الشركات: ${visa.companies}`);
-                    if (visa.traveler) metaPrices.push(`المسافر: ${visa.traveler}`);
+                    if (visa.settlement) metaPrices.push(`التسديد: ${fmtList(visa.settlement)}`);
+                    if (visa.companies) metaPrices.push(`الشركات: ${fmtList(visa.companies)}`);
+                    if (visa.traveler) metaPrices.push(`المسافر: ${fmtList(visa.traveler)}`);
                   } else if (effectiveRole === 'company' && visa.companies) {
-                    metaPrices.push(`سعر الشركات: ${visa.companies}`);
+                    metaPrices.push(`سعر الشركات: ${fmtList(visa.companies)}`);
                   } else if (effectiveRole === 'traveler' && visa.traveler) {
-                    metaPrices.push(`السعر: ${visa.traveler}`);
+                    metaPrices.push(`السعر: ${fmtList(visa.traveler)}`);
                   }
 
                   return (
@@ -1516,42 +1943,92 @@ export default function App() {
                 </div>
 
                 {/* Role-gated Pricing Section */}
-                {effectiveRole === 'admin' ? (
-                  <div className="grid grid-cols-3 gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
-                    <div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">سعر التسديد (خاص)</div>
-                      <div className="tabular-nums mt-1 text-base font-bold text-slate-900 dark:text-white">
-                        {selectedVisa.settlement || '—'}
+                {effectiveRole === 'admin' ? (() => {
+                  const s = formatPriceForDisplay(selectedVisa.settlement, currencyMode, companyInfo.exchangeRate);
+                  const c = formatPriceForDisplay(selectedVisa.companies, currencyMode, companyInfo.exchangeRate);
+                  const t = formatPriceForDisplay(selectedVisa.traveler, currencyMode, companyInfo.exchangeRate);
+                  return (
+                    <div className="grid grid-cols-3 gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
+                      <div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر التسديد (خاص)</div>
+                        <div className="tabular-nums mt-1 text-base font-bold text-slate-900 dark:text-white">
+                          {s.primary}
+                        </div>
+                        {s.secondary ? (
+                          <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {s.secondary}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات</div>
+                        <div className="tabular-nums mt-1 text-base font-bold text-blue-800 dark:text-sky-300">
+                          {c.primary}
+                        </div>
+                        {c.secondary ? (
+                          <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {c.secondary}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر المسافر</div>
+                        <div className="tabular-nums mt-1 text-base font-bold text-emerald-700 dark:text-emerald-300">
+                          {t.primary}
+                        </div>
+                        {t.secondary ? (
+                          <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {t.secondary}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
-                    <div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات</div>
-                      <div className="tabular-nums mt-1 text-base font-bold text-blue-800 dark:text-sky-300">
-                        {selectedVisa.companies || '—'}
+                  );
+                })() : effectiveRole === 'company' ? (() => {
+                  const c = formatPriceForDisplay(
+                    selectedVisa.companies,
+                    currencyMode,
+                    companyInfo.exchangeRate,
+                    'يُحدد عند الطلب'
+                  );
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
+                      <div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات المعتمد</div>
+                        <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-sky-300">
+                          {c.primary}
+                        </div>
+                        {c.secondary ? (
+                          <div className="tabular-nums mt-0.5 text-sm font-semibold text-slate-500 dark:text-slate-400">
+                            يعادل {c.secondary}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
-                    <div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">سعر المسافر</div>
-                      <div className="tabular-nums mt-1 text-base font-bold text-emerald-700 dark:text-emerald-300">
-                        {selectedVisa.traveler || '—'}
+                  );
+                })() : effectiveRole === 'traveler' ? (() => {
+                  const t = formatPriceForDisplay(
+                    selectedVisa.traveler,
+                    currencyMode,
+                    companyInfo.exchangeRate,
+                    'يُحدد عند الطلب'
+                  );
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
+                      <div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر الفيزا للمسافر</div>
+                        <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-emerald-300">
+                          {t.primary}
+                        </div>
+                        {t.secondary ? (
+                          <div className="tabular-nums mt-0.5 text-sm font-semibold text-slate-500 dark:text-slate-400">
+                            يعادل {t.secondary}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
-                  </div>
-                ) : effectiveRole === 'company' ? (
-                  <div className="border-y border-slate-100 py-4 dark:border-slate-800">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات المعتمد</div>
-                    <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-sky-300">
-                      {selectedVisa.companies || 'يُحدد عند الطلب'}
-                    </div>
-                  </div>
-                ) : effectiveRole === 'traveler' ? (
-                  <div className="border-y border-slate-100 py-4 dark:border-slate-800">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">سعر الفيزا للمسافر</div>
-                    <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-emerald-300">
-                      {selectedVisa.traveler || 'يُحدد عند الطلب'}
-                    </div>
-                  </div>
-                ) : (
+                  );
+                })() : (
                   <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900/60">
                     <div className="flex items-center gap-2.5 text-xs leading-6 text-slate-600 dark:text-slate-300">
                       <Lock className="h-4 w-4 shrink-0 text-slate-500" />
@@ -1725,6 +2202,8 @@ export default function App() {
             )}
           </section>
         </div>
+        </>
+        )}
       </main>
 
       {/* Footer with Developer Credit */}
@@ -1763,6 +2242,18 @@ export default function App() {
       ) : null}
 
       {/* Modals */}
+      <CompanyInfoModal
+        open={companyInfoOpen}
+        branding={branding}
+        companyInfo={companyInfo}
+        isAdmin={isAdmin}
+        onClose={() => setCompanyInfoOpen(false)}
+        onEditInSettings={() => {
+          setCompanyInfoOpen(false);
+          openSettings('company');
+        }}
+      />
+
       <ClientRegistrationModal
         open={editingProfileModal && Boolean(user) && !isAdmin}
         defaultDisplayName={user?.displayName || ''}
@@ -1799,8 +2290,12 @@ export default function App() {
         themeMode={themeMode}
         onChangeTheme={setThemeMode}
         branding={branding}
+        companyInfo={companyInfo}
+        banners={banners}
         isAdmin={isAdmin}
         savingBranding={savingBranding}
+        savingCompanyInfo={savingCompanyInfo}
+        savingBanner={savingBanner}
         importingData={importingData}
         visaCount={visas.length}
         legacyPriceCount={legacyPriceCount}
@@ -1810,6 +2305,11 @@ export default function App() {
         updatingClientUid={updatingClientUid}
         onClose={() => setSettingsOpen(false)}
         onSaveBranding={handleSaveBranding}
+        onSaveCompanyInfo={handleSaveCompanyInfo}
+        onSaveBanner={handleSaveBanner}
+        onToggleBannerActive={handleToggleBannerActive}
+        onMoveBanner={handleMoveBanner}
+        onDeleteBanner={handleDeleteBanner}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
         onMigrateLegacyPrices={handleMigrateLegacyPrices}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  ArrowLeftRight,
   Ban,
   Building2,
   Check,
@@ -7,9 +8,12 @@ import {
   Download,
   ImagePlus,
   Lock,
+  MapPin,
   Monitor,
   Moon,
   Palette,
+  Phone,
+  Plus,
   RotateCcw,
   ShieldCheck,
   Sun,
@@ -26,15 +30,23 @@ import {
   LEGACY_EXPORT_COMMAND,
   compressLogoImage,
   darkenHex,
+  formatIqdNumber,
   getContrastingTextColor,
   getRoleLabel,
+  normalizeArabicDigits,
+  normalizeMapUrl,
+  type BannerAd,
+  type BannerDraftInput,
   type BrandingSettings,
   type ClientProfile,
   type ClientRole,
+  type CompanyPhone,
+  type CompanySettings,
   type ThemeMode,
 } from '../lib/constants';
+import { BannerManager } from './BannerManager';
 
-export type SettingsTab = 'appearance' | 'branding' | 'clients' | 'data';
+export type SettingsTab = 'appearance' | 'branding' | 'company' | 'banners' | 'clients' | 'data';
 
 interface SettingsModalProps {
   open: boolean;
@@ -42,8 +54,12 @@ interface SettingsModalProps {
   themeMode: ThemeMode;
   onChangeTheme: (mode: ThemeMode) => void;
   branding: BrandingSettings;
+  companyInfo: CompanySettings;
+  banners: BannerAd[];
   isAdmin: boolean;
   savingBranding: boolean;
+  savingCompanyInfo: boolean;
+  savingBanner: boolean;
   importingData: boolean;
   visaCount: number;
   legacyPriceCount: number;
@@ -53,6 +69,11 @@ interface SettingsModalProps {
   updatingClientUid: string | null;
   onClose: () => void;
   onSaveBranding: (next: BrandingSettings) => Promise<void>;
+  onSaveCompanyInfo: (next: CompanySettings) => Promise<void>;
+  onSaveBanner: (draft: BannerDraftInput, editingId?: string) => Promise<void>;
+  onToggleBannerActive: (banner: BannerAd) => Promise<void>;
+  onMoveBanner: (bannerId: string, direction: 'up' | 'down') => Promise<void>;
+  onDeleteBanner: (bannerId: string) => Promise<void>;
   onExportJson: () => void;
   onImportJson: (file: File) => Promise<void>;
   onMigrateLegacyPrices: () => Promise<void>;
@@ -69,8 +90,12 @@ export function SettingsModal({
   themeMode,
   onChangeTheme,
   branding,
+  companyInfo,
+  banners,
   isAdmin,
   savingBranding,
+  savingCompanyInfo,
+  savingBanner,
   importingData,
   visaCount,
   legacyPriceCount,
@@ -80,6 +105,11 @@ export function SettingsModal({
   updatingClientUid,
   onClose,
   onSaveBranding,
+  onSaveCompanyInfo,
+  onSaveBanner,
+  onToggleBannerActive,
+  onMoveBanner,
+  onDeleteBanner,
   onExportJson,
   onImportJson,
   onMigrateLegacyPrices,
@@ -91,6 +121,9 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<BrandingSettings>(branding);
+  const [companyDraft, setCompanyDraft] = useState<CompanySettings>(companyInfo);
+  const [rateUnit, setRateUnit] = useState<'100' | '1'>('100');
+  const [rateInput, setRateInput] = useState('');
   const [compressingLogo, setCompressingLogo] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [clientFilter, setClientFilter] = useState<'all' | ClientRole>('all');
@@ -100,11 +133,19 @@ export function SettingsModal({
 
   useEffect(() => {
     if (open) {
-      setTab(!isAdmin && initialTab === 'clients' ? 'appearance' : initialTab);
+      const restricted =
+        !isAdmin &&
+        (initialTab === 'clients' || initialTab === 'company' || initialTab === 'banners');
+      setTab(restricted ? 'appearance' : initialTab);
       setDraft(branding);
+      setCompanyDraft(companyInfo);
+      setRateUnit('100');
+      setRateInput(
+        companyInfo.exchangeRate > 0 ? String(Math.round(companyInfo.exchangeRate * 100)) : ''
+      );
       setCopiedCmd(false);
     }
-  }, [open, initialTab, branding, isAdmin]);
+  }, [open, initialTab, branding, companyInfo, isAdmin]);
 
   useEffect(() => {
     if (!open) return;
@@ -181,7 +222,13 @@ export function SettingsModal({
       aria-modal="true"
       aria-labelledby="settings-modal-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !savingBranding && !importingData && !migratingLegacy) {
+        if (
+          e.target === e.currentTarget &&
+          !savingBranding &&
+          !savingCompanyInfo &&
+          !importingData &&
+          !migratingLegacy
+        ) {
           onClose();
         }
       }}
@@ -208,6 +255,16 @@ export function SettingsModal({
           <button type="button" onClick={() => setTab('branding')} className={tabBtnClass(tab === 'branding')}>
             الهوية واللوغو
           </button>
+          {isAdmin ? (
+            <button type="button" onClick={() => setTab('company')} className={tabBtnClass(tab === 'company')}>
+              الشركة والدولار
+            </button>
+          ) : null}
+          {isAdmin ? (
+            <button type="button" onClick={() => setTab('banners')} className={tabBtnClass(tab === 'banners')}>
+              الإعلانات والصور
+            </button>
+          ) : null}
           {isAdmin ? (
             <button type="button" onClick={() => setTab('clients')} className={tabBtnClass(tab === 'clients')}>
               {pendingCount > 0 ? `العملاء (${pendingCount})` : 'العملاء والموافقات'}
@@ -456,6 +513,304 @@ export function SettingsModal({
               </div>
             ) : null}
           </div>
+        ) : null}
+
+        {/* Company Info & Daily USD Exchange Rate Tab (Admin Only) */}
+        {tab === 'company' && isAdmin ? (() => {
+          const parsedRateRaw = Number.parseFloat(
+            normalizeArabicDigits(rateInput).replace(/,/g, '').trim()
+          );
+          const computedRatePerUsd =
+            Number.isFinite(parsedRateRaw) && parsedRateRaw > 0
+              ? rateUnit === '100'
+                ? parsedRateRaw / 100
+                : parsedRateRaw
+              : 0;
+
+          const handleToggleRateUnit = (nextUnit: '100' | '1') => {
+            if (nextUnit === rateUnit) return;
+            if (computedRatePerUsd > 0) {
+              setRateInput(
+                nextUnit === '100'
+                  ? String(Math.round(computedRatePerUsd * 100))
+                  : String(Number(computedRatePerUsd.toFixed(2)))
+              );
+            }
+            setRateUnit(nextUnit);
+          };
+
+          const handleAddPhone = () => {
+            if (companyDraft.phones.length >= FIELD_LIMITS.maxPhones) {
+              onNotify(`يمكن إضافة حتى ${FIELD_LIMITS.maxPhones} أرقام كحد أقصى.`, 'error');
+              return;
+            }
+            setCompanyDraft((prev) => ({
+              ...prev,
+              phones: [...prev.phones, { label: '', number: '' }],
+            }));
+          };
+
+          const handleUpdatePhone = (idx: number, field: keyof CompanyPhone, value: string) => {
+            setCompanyDraft((prev) => ({
+              ...prev,
+              phones: prev.phones.map((item, i) => (i === idx ? { ...item, [field]: value } : item)),
+            }));
+          };
+
+          const handleRemovePhone = (idx: number) => {
+            setCompanyDraft((prev) => ({
+              ...prev,
+              phones: prev.phones.filter((_, i) => i !== idx),
+            }));
+          };
+
+          const handleSaveCompany = async () => {
+            const cleanedPhones = companyDraft.phones
+              .map((p) => ({
+                label: p.label.trim().slice(0, FIELD_LIMITS.phoneLabel),
+                number: normalizeArabicDigits(p.number).trim().slice(0, FIELD_LIMITS.phoneNumber),
+              }))
+              .filter((p) => p.number.length >= 3);
+
+            const normalizedUrl = normalizeMapUrl(companyDraft.locationUrl);
+            if (normalizedUrl && !/^https?:\/\/[^\s]+$/i.test(normalizedUrl)) {
+              onNotify('رابط موقع الشركة غير صالح. يرجى لصق رابط Google Maps يبدأ بـ https://', 'error');
+              return;
+            }
+
+            if (computedRatePerUsd > FIELD_LIMITS.maxExchangeRate) {
+              onNotify('قيمة سعر الدولار مرتفعة جداً. يرجى التحقق من الرقم المدخل.', 'error');
+              return;
+            }
+
+            const rateChanged = Math.abs(computedRatePerUsd - companyInfo.exchangeRate) > 0.001;
+            const todayStamp = new Date().toLocaleDateString('en-CA');
+
+            await onSaveCompanyInfo({
+              locationUrl: normalizedUrl,
+              locationLabel: companyDraft.locationLabel.trim().slice(0, FIELD_LIMITS.locationLabel),
+              phones: cleanedPhones.slice(0, FIELD_LIMITS.maxPhones),
+              exchangeRate: computedRatePerUsd > 0 ? Number(computedRatePerUsd.toFixed(4)) : 0,
+              rateUpdatedDate:
+                computedRatePerUsd > 0
+                  ? rateChanged || !companyInfo.rateUpdatedDate
+                    ? todayStamp
+                    : companyInfo.rateUpdatedDate
+                  : '',
+            });
+          };
+
+          return (
+            <div className="space-y-5">
+              {/* Daily Exchange Rate */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-900/50">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[#082653] dark:text-white">
+                    <ArrowLeftRight className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
+                    <span>سعر صرف الدولار اليومي (USD ⇄ IQD)</span>
+                  </div>
+                  <div className="flex rounded-lg bg-slate-200/70 p-0.5 text-[11px] font-bold dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleRateUnit('100')}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                        rateUnit === '100'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-[#101c30] dark:text-white'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      لكل 100 دولار
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleRateUnit('1')}
+                      className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                        rateUnit === '1'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-[#101c30] dark:text-white'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      لكل 1 دولار
+                    </button>
+                  </div>
+                </div>
+
+                <p className="mb-3 text-xs leading-6 text-slate-500 dark:text-slate-400">
+                  حدّث سعر الدولار يومياً حتى يكدر المسافر أو الشركة يحوّلون جميع الأسعار من الدولار إلى الدينار العراقي تلقائياً.
+                </p>
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      dir="ltr"
+                      value={rateInput}
+                      onChange={(e) => setRateInput(e.target.value)}
+                      placeholder={rateUnit === '100' ? 'مثال: 150000' : 'مثال: 1500'}
+                      className="tabular-nums w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 pl-12 text-sm font-bold text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                    <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                      د.ع
+                    </span>
+                  </div>
+                  {rateInput ? (
+                    <button
+                      type="button"
+                      onClick={() => setRateInput('')}
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    >
+                      إيقاف التحويل
+                    </button>
+                  ) : null}
+                </div>
+
+                {computedRatePerUsd > 0 ? (
+                  <div className="tabular-nums mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                    <span>1$ = {formatIqdNumber(computedRatePerUsd)} د.ع</span>
+                    <span aria-hidden="true">·</span>
+                    <span>100$ = {formatIqdNumber(computedRatePerUsd * 100)} د.ع</span>
+                    {companyInfo.rateUpdatedDate ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-normal text-slate-500 dark:text-slate-400">
+                          آخر تحديث: {companyInfo.rateUpdatedDate}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="mt-2 text-xs text-slate-400 dark:text-slate-500">
+                    اتركه فارغاً إذا ما تريد تفعيل التحويل للدينار العراقي حالياً.
+                  </div>
+                )}
+              </div>
+
+              {/* Company Location */}
+              <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                <div className="mb-3 flex items-center gap-2 text-sm font-bold text-[#082653] dark:text-white">
+                  <MapPin className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
+                  <span>موقع الشركة (رابط مباشر)</span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      وصف العنوان (اختياري)
+                    </label>
+                    <input
+                      maxLength={FIELD_LIMITS.locationLabel}
+                      value={companyDraft.locationLabel}
+                      onChange={(e) =>
+                        setCompanyDraft((prev) => ({ ...prev, locationLabel: e.target.value }))
+                      }
+                      placeholder="مثال: بغداد - الكرادة - شارع ..."
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      رابط Google Maps
+                    </label>
+                    <input
+                      dir="ltr"
+                      maxLength={FIELD_LIMITS.locationUrl}
+                      value={companyDraft.locationUrl}
+                      onChange={(e) =>
+                        setCompanyDraft((prev) => ({ ...prev, locationUrl: e.target.value }))
+                      }
+                      placeholder="https://maps.google.com/..."
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Company Phone Numbers */}
+              <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[#082653] dark:text-white">
+                    <Phone className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
+                    <span>أرقام الشركة (اتصال + واتساب)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddPhone}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    إضافة رقم
+                  </button>
+                </div>
+                <p className="mb-3 text-xs leading-6 text-slate-500 dark:text-slate-400">
+                  من يضغط الزبون على أي رقم بزر «معلومات الشركة» راح يخيره بين <strong>اتصال هاتفي</strong> أو <strong>واتساب مباشر</strong> (الأرقام العراقية مثل <span dir="ltr">0770...</span> تتحول تلقائياً لـ <span dir="ltr">+964</span>).
+                </p>
+
+                {companyDraft.phones.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    لا توجد أرقام مضافة بعد. اضغط «إضافة رقم» لإضافة أول رقم للشركة.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {companyDraft.phones.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:flex-row sm:items-center dark:border-slate-700 dark:bg-slate-900/40"
+                      >
+                        <input
+                          maxLength={FIELD_LIMITS.phoneLabel}
+                          value={item.label}
+                          onChange={(e) => handleUpdatePhone(idx, 'label', e.target.value)}
+                          placeholder="اسم القسم (مثلاً: قسم الفيزا)"
+                          className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                        <input
+                          dir="ltr"
+                          type="tel"
+                          maxLength={FIELD_LIMITS.phoneNumber}
+                          value={item.number}
+                          onChange={(e) => handleUpdatePhone(idx, 'number', e.target.value)}
+                          placeholder="07701234567"
+                          className="tabular-nums flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePhone(idx)}
+                          aria-label="حذف الرقم"
+                          className="inline-flex cursor-pointer items-center justify-center rounded-lg px-2.5 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={savingCompanyInfo}
+                  onClick={handleSaveCompany}
+                  className="brand-primary-bg cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+                >
+                  {savingCompanyInfo ? 'جاري الحفظ والمزامنة...' : 'حفظ ومزامنة للجميع'}
+                </button>
+              </div>
+            </div>
+          );
+        })() : null}
+
+        {/* Banners & Ads Tab (Admin Only) */}
+        {tab === 'banners' && isAdmin ? (
+          <BannerManager
+            banners={banners}
+            saving={savingBanner}
+            onSaveBanner={onSaveBanner}
+            onToggleBannerActive={onToggleBannerActive}
+            onMoveBanner={onMoveBanner}
+            onDeleteBanner={onDeleteBanner}
+            onNotify={onNotify}
+          />
         ) : null}
 
         {/* Clients & Approvals Tab (Admin Only) */}
