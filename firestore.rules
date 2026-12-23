@@ -418,6 +418,101 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isIataCode(val) {
+      return val is string && val.size() == 3 && val.matches('^[A-Z]{3}$');
+    }
+
+    function isValidPublicFlight(data) {
+      return data.keys().hasAll([
+        'tripType',
+        'fromCode',
+        'toCode',
+        'airline',
+        'flightNumber',
+        'departDate',
+        'departTime',
+        'arrivalTime',
+        'returnDate',
+        'returnTime',
+        'stops',
+        'baggage',
+        'cabinClass',
+        'seatsLeft',
+        'notes',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'tripType',
+        'fromCode',
+        'toCode',
+        'airline',
+        'flightNumber',
+        'departDate',
+        'departTime',
+        'arrivalTime',
+        'returnDate',
+        'returnTime',
+        'stops',
+        'baggage',
+        'cabinClass',
+        'seatsLeft',
+        'notes',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.tripType in ['oneway', 'roundtrip'] &&
+      isIataCode(data.fromCode) &&
+      isIataCode(data.toCode) &&
+      isBoundedStr(data.airline, 1, 100) &&
+      isBoundedStr(data.flightNumber, 0, 40) &&
+      isBoundedStr(data.departDate, 0, 20) &&
+      isBoundedStr(data.departTime, 0, 20) &&
+      isBoundedStr(data.arrivalTime, 0, 20) &&
+      isBoundedStr(data.returnDate, 0, 20) &&
+      isBoundedStr(data.returnTime, 0, 20) &&
+      isBoundedStr(data.stops, 0, 60) &&
+      isBoundedStr(data.baggage, 0, 60) &&
+      isBoundedStr(data.cabinClass, 0, 60) &&
+      isBoundedStr(data.seatsLeft, 0, 40) &&
+      isBoundedStr(data.notes, 0, 1000) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidFlightAdminPrice(data) {
+      return data.keys().hasAll(['adminCost', 'companyPrice', 'travelerPrice', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['adminCost', 'companyPrice', 'travelerPrice', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.adminCost, 0, 80) &&
+      isBoundedStr(data.companyPrice, 0, 80) &&
+      isBoundedStr(data.travelerPrice, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidFlightCompanyPrice(data) {
+      return data.keys().hasAll(['companyPrice', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['companyPrice', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.companyPrice, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidFlightTravelerPrice(data) {
+      return data.keys().hasAll(['travelerPrice', 'updatedBy', 'updatedAt']) &&
+      data.keys().hasOnly(['travelerPrice', 'updatedBy', 'updatedAt']) &&
+      isBoundedStr(data.travelerPrice, 0, 80) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.updatedAt is timestamp;
+    }
+
     // ---------- Connection Probe ----------
     match /test/connection {
       allow get: if true;
@@ -606,6 +701,89 @@ service cloud.firestore {
         && isAdmin();
 
       allow delete: if isSignedIn() && isValidId(groupId) && isAdmin();
+    }
+
+    // ---------- Public Flight Schedules Catalog (Zero Pricing) ----------
+    match /flights/{flightId} {
+      allow get: if isValidId(flightId);
+      allow list: if request.query.limit <= 300;
+
+      allow create: if isSignedIn()
+        && isValidId(flightId)
+        && isValidPublicFlight(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(flightId)
+        && isValidPublicFlight(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'tripType',
+          'fromCode',
+          'toCode',
+          'airline',
+          'flightNumber',
+          'departDate',
+          'departTime',
+          'arrivalTime',
+          'returnDate',
+          'returnTime',
+          'stops',
+          'baggage',
+          'cabinClass',
+          'seatsLeft',
+          'notes',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(flightId) && isAdmin();
+    }
+
+    // ---------- Confidential Admin-Only Flight Prices ----------
+    match /flights_admin_prices/{flightId} {
+      allow get: if isValidId(flightId) && isAdmin();
+      allow list: if isAdmin() && request.query.limit <= 300;
+
+      allow create, update: if isSignedIn()
+        && isValidId(flightId)
+        && isValidFlightAdminPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(flightId) && isAdmin();
+    }
+
+    // ---------- Company Flight Prices (Approved Companies + Admin) ----------
+    match /flights_company_prices/{flightId} {
+      allow get: if isValidId(flightId) && (isAdmin() || isApprovedCompany());
+      allow list: if (isAdmin() || isApprovedCompany()) && request.query.limit <= 300;
+
+      allow create, update: if isSignedIn()
+        && isValidId(flightId)
+        && isValidFlightCompanyPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(flightId) && isAdmin();
+    }
+
+    // ---------- Traveler Flight Prices (Approved Travelers + Admin) ----------
+    match /flights_traveler_prices/{flightId} {
+      allow get: if isValidId(flightId) && (isAdmin() || isApprovedTraveler());
+      allow list: if (isAdmin() || isApprovedTraveler()) && request.query.limit <= 300;
+
+      allow create, update: if isSignedIn()
+        && isValidId(flightId)
+        && isValidFlightTravelerPrice(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(flightId) && isAdmin();
     }
 
     // ---------- Registered Client / Company Profiles (PII-Isolated) ----------

@@ -508,6 +508,106 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["traveler", "single", "updatedBy", "updatedAt"]
+    },
+    "FlightPublic": {
+      "title": "FlightPublic",
+      "description": "Publicly readable flight schedule entry with zero pricing fields.",
+      "type": "object",
+      "properties": {
+        "tripType": { "type": "string", "enum": ["oneway", "roundtrip"] },
+        "fromCode": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "toCode": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "airline": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "flightNumber": { "type": "string", "maxLength": 40 },
+        "departDate": { "type": "string", "maxLength": 20 },
+        "departTime": { "type": "string", "maxLength": 20 },
+        "arrivalTime": { "type": "string", "maxLength": 20 },
+        "returnDate": { "type": "string", "maxLength": 20 },
+        "returnTime": { "type": "string", "maxLength": 20 },
+        "stops": { "type": "string", "maxLength": 60 },
+        "baggage": { "type": "string", "maxLength": 60 },
+        "cabinClass": { "type": "string", "maxLength": 60 },
+        "seatsLeft": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tripType",
+        "fromCode",
+        "toCode",
+        "airline",
+        "flightNumber",
+        "departDate",
+        "departTime",
+        "arrivalTime",
+        "returnDate",
+        "returnTime",
+        "stops",
+        "baggage",
+        "cabinClass",
+        "seatsLeft",
+        "notes",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FlightAdminPrice": {
+      "title": "FlightAdminPrice",
+      "description": "Confidential full flight pricing accessible strictly to verified admins.",
+      "type": "object",
+      "properties": {
+        "adminCost": { "type": "string", "maxLength": 80 },
+        "companyPrice": { "type": "string", "maxLength": 80 },
+        "travelerPrice": { "type": "string", "maxLength": 80 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminCost", "companyPrice", "travelerPrice", "updatedBy", "updatedAt"]
+    },
+    "FlightCompanyPrice": {
+      "title": "FlightCompanyPrice",
+      "description": "B2B flight price readable strictly by verified admins and approved companies.",
+      "type": "object",
+      "properties": {
+        "companyPrice": { "type": "string", "maxLength": 80 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyPrice", "updatedBy", "updatedAt"]
+    },
+    "FlightTravelerPrice": {
+      "title": "FlightTravelerPrice",
+      "description": "Retail flight price readable strictly by verified admins and approved travelers.",
+      "type": "object",
+      "properties": {
+        "travelerPrice": { "type": "string", "maxLength": 80 },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["travelerPrice", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -562,6 +662,22 @@
     "/banners/{bannerId}": {
       "schema": { "$ref": "#/entities/BannerAd" },
       "description": "Home screen rotating advertisement banners; publicly readable, writable only by verified admins."
+    },
+    "/flights/{flightId}": {
+      "schema": { "$ref": "#/entities/FlightPublic" },
+      "description": "Publicly readable flight schedules without pricing."
+    },
+    "/flights_admin_prices/{flightId}": {
+      "schema": { "$ref": "#/entities/FlightAdminPrice" },
+      "description": "Admin-only full flight pricing including cost, company, and traveler rates."
+    },
+    "/flights_company_prices/{flightId}": {
+      "schema": { "$ref": "#/entities/FlightCompanyPrice" },
+      "description": "Company flight rates readable by verified admins and approved companies."
+    },
+    "/flights_traveler_prices/{flightId}": {
+      "schema": { "$ref": "#/entities/FlightTravelerPrice" },
+      "description": "Traveler flight rates readable by verified admins and approved travelers."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },

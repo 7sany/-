@@ -75,6 +75,9 @@ import {
   type CompanySettings,
   type CurrencyMode,
   type EffectiveRole,
+  type FlightFields,
+  type FlightRecord,
+  type FlightTripType,
   type GroupFields,
   type GroupRecord,
   type ServiceCategory,
@@ -96,6 +99,7 @@ import { ClientRegistrationModal } from './components/ClientRegistrationModal';
 import { CommissionsSection } from './components/CommissionsSection';
 import { CompanyInfoModal } from './components/CompanyInfoModal';
 import { ConfirmModal } from './components/ConfirmModal';
+import { FlightFormModal } from './components/FlightFormModal';
 import { FlightsSection } from './components/FlightsSection';
 import { GroupFormModal } from './components/GroupFormModal';
 import { GroupsSection } from './components/GroupsSection';
@@ -134,6 +138,12 @@ interface GroupCompanyPriceEntry {
 interface GroupTravelerPriceEntry {
   traveler: string;
   single: string;
+}
+
+interface FlightAdminPriceEntry {
+  adminCost: string;
+  companyPrice: string;
+  travelerPrice: string;
 }
 
 export default function App() {
@@ -177,6 +187,28 @@ export default function App() {
   const [savingGroup, setSavingGroup] = useState(false);
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<GroupRecord | null>(null);
   const [deletingGroup, setDeletingGroup] = useState(false);
+
+  const [publicFlights, setPublicFlights] = useState<FlightRecord[]>([]);
+  const [flightAdminPrices, setFlightAdminPrices] = useState<Record<string, FlightAdminPriceEntry>>({});
+  const [flightCompanyPrices, setFlightCompanyPrices] = useState<Record<string, string>>({});
+  const [flightTravelerPrices, setFlightTravelerPrices] = useState<Record<string, string>>({});
+  const [loadingFlights, setLoadingFlights] = useState(true);
+  const [flightModalOpen, setFlightModalOpen] = useState(false);
+  const [flightModalMode, setFlightModalMode] = useState<'single' | 'bulk'>('single');
+  const [editingFlight, setEditingFlight] = useState<FlightRecord | null>(null);
+  const [flightPrefill, setFlightPrefill] = useState<
+    | {
+        tripType: FlightTripType;
+        fromCode: string;
+        toCode: string;
+        departDate: string;
+        returnDate: string;
+      }
+    | undefined
+  >(undefined);
+  const [savingFlight, setSavingFlight] = useState(false);
+  const [deleteFlightTarget, setDeleteFlightTarget] = useState<FlightRecord | null>(null);
+  const [deletingFlight, setDeletingFlight] = useState(false);
 
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
@@ -954,6 +986,162 @@ export default function App() {
       return g;
     });
   }, [publicGroups, groupAdminPrices, groupCompanyPrices, groupTravelerPrices, effectiveRole]);
+
+  // Live Firestore listener for public Flight Schedules (ZERO pricing fields)
+  useEffect(() => {
+    const flightsPath = 'flights';
+    const q = query(collection(db, flightsPath), limit(300));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: FlightRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            tripType: data.tripType === 'roundtrip' ? 'roundtrip' : 'oneway',
+            fromCode: String(data.fromCode ?? '').toUpperCase(),
+            toCode: String(data.toCode ?? '').toUpperCase(),
+            airline: String(data.airline ?? ''),
+            flightNumber: String(data.flightNumber ?? ''),
+            departDate: String(data.departDate ?? ''),
+            departTime: String(data.departTime ?? ''),
+            arrivalTime: String(data.arrivalTime ?? ''),
+            returnDate: String(data.returnDate ?? ''),
+            returnTime: String(data.returnTime ?? ''),
+            stops: String(data.stops ?? ''),
+            baggage: String(data.baggage ?? ''),
+            cabinClass: String(data.cabinClass ?? ''),
+            seatsLeft: String(data.seatsLeft ?? ''),
+            notes: String(data.notes ?? ''),
+            adminCost: '',
+            companyPrice: '',
+            travelerPrice: '',
+            updatedBy: data.updatedBy ? String(data.updatedBy) : undefined,
+            createdAt: data.createdAt ?? null,
+            updatedAt: data.updatedAt ?? null,
+          };
+        });
+        setPublicFlights(items);
+        setLoadingFlights(false);
+      },
+      (error) => {
+        setLoadingFlights(false);
+        try {
+          handleFirestoreError(error, OperationType.LIST, flightsPath);
+        } catch {
+          // Structured error logged
+        }
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  // Role-gated live pricing listeners for Flights
+  useEffect(() => {
+    if (!authReady) return;
+
+    if (effectiveRole === 'admin') {
+      const unsub = onSnapshot(
+        query(collection(db, 'flights_admin_prices'), limit(300)),
+        (snap) => {
+          const map: Record<string, FlightAdminPriceEntry> = {};
+          for (const d of snap.docs) {
+            const data = d.data();
+            map[d.id] = {
+              adminCost: String(data.adminCost ?? ''),
+              companyPrice: String(data.companyPrice ?? ''),
+              travelerPrice: String(data.travelerPrice ?? ''),
+            };
+          }
+          setFlightAdminPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'flights_admin_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    if (effectiveRole === 'company') {
+      const unsub = onSnapshot(
+        query(collection(db, 'flights_company_prices'), limit(300)),
+        (snap) => {
+          const map: Record<string, string> = {};
+          for (const d of snap.docs) {
+            map[d.id] = String(d.data().companyPrice ?? '');
+          }
+          setFlightCompanyPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'flights_company_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    if (effectiveRole === 'traveler') {
+      const unsub = onSnapshot(
+        query(collection(db, 'flights_traveler_prices'), limit(300)),
+        (snap) => {
+          const map: Record<string, string> = {};
+          for (const d of snap.docs) {
+            map[d.id] = String(d.data().travelerPrice ?? '');
+          }
+          setFlightTravelerPrices(map);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'flights_traveler_prices');
+          } catch {
+            // Structured error logged
+          }
+        }
+      );
+      return unsub;
+    }
+
+    return undefined;
+  }, [authReady, effectiveRole]);
+
+  // Merge public flights with role-authorized pricing ONLY
+  const flights: FlightRecord[] = useMemo(() => {
+    return publicFlights.map((f) => {
+      if (effectiveRole === 'admin') {
+        const ap = flightAdminPrices[f.id];
+        return {
+          ...f,
+          adminCost: ap?.adminCost ?? '',
+          companyPrice: ap?.companyPrice ?? '',
+          travelerPrice: ap?.travelerPrice ?? '',
+        };
+      }
+      if (effectiveRole === 'company') {
+        return {
+          ...f,
+          adminCost: '',
+          travelerPrice: '',
+          companyPrice: flightCompanyPrices[f.id] ?? '',
+        };
+      }
+      if (effectiveRole === 'traveler') {
+        return {
+          ...f,
+          adminCost: '',
+          companyPrice: '',
+          travelerPrice: flightTravelerPrices[f.id] ?? '',
+        };
+      }
+      return f;
+    });
+  }, [publicFlights, flightAdminPrices, flightCompanyPrices, flightTravelerPrices, effectiveRole]);
 
   // Merge public visa info with role-authorized pricing ONLY
   const visas: VisaRecord[] = useMemo(() => {
@@ -1776,6 +1964,188 @@ export default function App() {
     }
   };
 
+  const handleSaveFlight = async (fields: FlightFields) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast(
+        t('صلاحية الإدارة مطلوبة لإضافة أو تعديل الرحلات.', 'Admin permission is required to manage flights.'),
+        'error'
+      );
+      return;
+    }
+
+    const flightId = editingFlight ? editingFlight.id : `f_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const publicData = {
+      tripType: fields.tripType,
+      fromCode: fields.fromCode.trim().toUpperCase().slice(0, 3),
+      toCode: fields.toCode.trim().toUpperCase().slice(0, 3),
+      airline: fields.airline.trim().slice(0, 100),
+      flightNumber: fields.flightNumber.trim().slice(0, 40),
+      departDate: fields.departDate.trim().slice(0, 20),
+      departTime: fields.departTime.trim().slice(0, 20),
+      arrivalTime: fields.arrivalTime.trim().slice(0, 20),
+      returnDate: fields.tripType === 'roundtrip' ? fields.returnDate.trim().slice(0, 20) : '',
+      returnTime: fields.tripType === 'roundtrip' ? fields.returnTime.trim().slice(0, 20) : '',
+      stops: fields.stops.trim().slice(0, 60),
+      baggage: fields.baggage.trim().slice(0, 60),
+      cabinClass: fields.cabinClass.trim().slice(0, 60),
+      seatsLeft: fields.seatsLeft.trim().slice(0, 40),
+      notes: fields.notes.trim().slice(0, 1000),
+    };
+
+    setSavingFlight(true);
+    try {
+      const batch = writeBatch(db);
+      const publicRef = doc(db, 'flights', flightId);
+      if (editingFlight) {
+        batch.update(publicRef, {
+          ...publicData,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(publicRef, {
+          ...publicData,
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(doc(db, 'flights_admin_prices', flightId), {
+        adminCost: fields.adminCost.trim().slice(0, 80),
+        companyPrice: fields.companyPrice.trim().slice(0, 80),
+        travelerPrice: fields.travelerPrice.trim().slice(0, 80),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'flights_company_prices', flightId), {
+        companyPrice: fields.companyPrice.trim().slice(0, 80),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'flights_traveler_prices', flightId), {
+        travelerPrice: fields.travelerPrice.trim().slice(0, 80),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      showToast(
+        editingFlight
+          ? t('تم تحديث بيانات الرحلة بنجاح.', 'Flight updated.')
+          : t('تمت إضافة الرحلة وظهرت في البحث مباشرة.', 'Flight added and live in search.')
+      );
+      setFlightModalOpen(false);
+      setEditingFlight(null);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
+      try {
+        handleFirestoreError(
+          error,
+          editingFlight ? OperationType.UPDATE : OperationType.CREATE,
+          `flights/${flightId}`
+        );
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingFlight(false);
+    }
+  };
+
+  const handleSaveBulkFlights = async (items: FlightFields[]) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin || items.length === 0) return;
+    setSavingFlight(true);
+    try {
+      const batch = writeBatch(db);
+      const baseTs = Date.now();
+      items.slice(0, 80).forEach((fields, idx) => {
+        const flightId = `f_${baseTs}_${idx}`;
+        batch.set(doc(db, 'flights', flightId), {
+          tripType: fields.tripType,
+          fromCode: fields.fromCode.trim().toUpperCase().slice(0, 3),
+          toCode: fields.toCode.trim().toUpperCase().slice(0, 3),
+          airline: fields.airline.trim().slice(0, 100),
+          flightNumber: fields.flightNumber.trim().slice(0, 40),
+          departDate: fields.departDate.trim().slice(0, 20),
+          departTime: fields.departTime.trim().slice(0, 20),
+          arrivalTime: fields.arrivalTime.trim().slice(0, 20),
+          returnDate: fields.tripType === 'roundtrip' ? fields.returnDate.trim().slice(0, 20) : '',
+          returnTime: fields.tripType === 'roundtrip' ? fields.returnTime.trim().slice(0, 20) : '',
+          stops: fields.stops.trim().slice(0, 60),
+          baggage: fields.baggage.trim().slice(0, 60),
+          cabinClass: fields.cabinClass.trim().slice(0, 60),
+          seatsLeft: fields.seatsLeft.trim().slice(0, 40),
+          notes: fields.notes.trim().slice(0, 1000),
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'flights_admin_prices', flightId), {
+          adminCost: fields.adminCost.trim().slice(0, 80),
+          companyPrice: fields.companyPrice.trim().slice(0, 80),
+          travelerPrice: fields.travelerPrice.trim().slice(0, 80),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'flights_company_prices', flightId), {
+          companyPrice: fields.companyPrice.trim().slice(0, 80),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'flights_traveler_prices', flightId), {
+          travelerPrice: fields.travelerPrice.trim().slice(0, 80),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      });
+
+      await batch.commit();
+      showToast(
+        t(
+          `تم استيراد ${Math.min(items.length, 80)} رحلة بنجاح وظهرت فوراً في البحث.`,
+          `Imported ${Math.min(items.length, 80)} flights — live in search now.`
+        )
+      );
+      setFlightModalOpen(false);
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
+      try {
+        handleFirestoreError(error, OperationType.WRITE, 'flights');
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingFlight(false);
+    }
+  };
+
+  const handleConfirmDeleteFlight = async () => {
+    if (!deleteFlightTarget || !isAdmin) return;
+    setDeletingFlight(true);
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'flights', deleteFlightTarget.id));
+      batch.delete(doc(db, 'flights_admin_prices', deleteFlightTarget.id));
+      batch.delete(doc(db, 'flights_company_prices', deleteFlightTarget.id));
+      batch.delete(doc(db, 'flights_traveler_prices', deleteFlightTarget.id));
+      await batch.commit();
+      setDeleteFlightTarget(null);
+      showToast(t('تم حذف الرحلة بالكامل.', 'Flight deleted.'));
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
+      try {
+        handleFirestoreError(error, OperationType.DELETE, `flights/${deleteFlightTarget.id}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setDeletingFlight(false);
+    }
+  };
+
   const handleCopyVisa = async (
     visa: VisaRecord,
     audience: 'admin' | 'company' | 'traveler' | 'public',
@@ -2156,7 +2526,7 @@ export default function App() {
         >
           {(
             [
-              { id: 'flights' as ServiceCategory, label: t('الطيران', 'Flights'), sub: t('بحث ومطارات', 'Search & Codes'), Icon: Plane },
+              { id: 'flights' as ServiceCategory, label: t('الطيران', 'Flights'), sub: t(`${flights.length} رحلة`, `${flights.length} flights`), Icon: Plane },
               { id: 'hotels' as ServiceCategory, label: t('الفنادق', 'Hotels'), sub: t('إقامة وحجوزات', 'Stays & Bookings'), Icon: Hotel },
               { id: 'visa' as ServiceCategory, label: t('الفيزا', 'Visas'), sub: t(`${visas.length} متاحة`, `${visas.length} available`), Icon: FileText },
               { id: 'groups' as ServiceCategory, label: t('الكروبات', 'Groups'), sub: t(`${groups.length} متاحة`, `${groups.length} available`), Icon: Compass },
@@ -2248,8 +2618,29 @@ export default function App() {
           />
         ) : activeCategory === 'flights' ? (
           <FlightsSection
+            flights={flights}
+            loading={loadingFlights}
+            effectiveRole={effectiveRole}
+            isAdmin={isAdmin}
+            hasUser={Boolean(user)}
             branding={branding}
             companyInfo={companyInfo}
+            currencyMode={currencyMode}
+            onChangeCurrency={setCurrencyMode}
+            onAddFlight={(mode, prefill) => {
+              setEditingFlight(null);
+              setFlightModalMode(mode);
+              setFlightPrefill(prefill);
+              setFlightModalOpen(true);
+            }}
+            onEditFlight={(flight) => {
+              setEditingFlight(flight);
+              setFlightModalMode('single');
+              setFlightPrefill(undefined);
+              setFlightModalOpen(true);
+            }}
+            onDeleteFlight={(flight) => setDeleteFlightTarget(flight)}
+            onSignIn={handleSignIn}
             onNotify={showToast}
           />
         ) : activeCategory !== 'visa' && activeCategory !== 'commissions' ? (
@@ -2965,6 +3356,37 @@ export default function App() {
         busy={deletingGroup}
         onConfirm={handleConfirmDeleteGroup}
         onCancel={() => setDeleteGroupTarget(null)}
+      />
+
+      <FlightFormModal
+        open={flightModalOpen}
+        initialFlight={editingFlight}
+        initialMode={flightModalMode}
+        prefillRoute={flightPrefill}
+        branding={branding}
+        saving={savingFlight}
+        onClose={() => {
+          setFlightModalOpen(false);
+          setEditingFlight(null);
+          setFlightPrefill(undefined);
+        }}
+        onSaveSingle={handleSaveFlight}
+        onSaveBulk={handleSaveBulkFlights}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteFlightTarget)}
+        title={t('حذف رحلة الطيران', 'Delete Flight')}
+        message={t(
+          `هل أنت متأكد من حذف رحلة «${deleteFlightTarget?.airline || ''} (${deleteFlightTarget?.fromCode || ''} → ${deleteFlightTarget?.toCode || ''})»؟`,
+          `Are you sure you want to delete "${deleteFlightTarget?.airline || ''} (${deleteFlightTarget?.fromCode || ''} → ${deleteFlightTarget?.toCode || ''})"?`
+        )}
+        confirmLabel={t('نعم، احذف', 'Yes, Delete')}
+        cancelLabel={t('إلغاء', 'Cancel')}
+        destructive
+        busy={deletingFlight}
+        onConfirm={handleConfirmDeleteFlight}
+        onCancel={() => setDeleteFlightTarget(null)}
       />
 
       <SettingsModal

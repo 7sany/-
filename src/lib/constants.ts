@@ -119,6 +119,84 @@ export const EMPTY_GROUP_FIELDS: GroupFields = {
   travelerSingle: '',
 };
 
+export type FlightTripType = 'oneway' | 'roundtrip';
+
+export interface FlightPublicFields {
+  tripType: FlightTripType;
+  fromCode: string;
+  toCode: string;
+  airline: string;
+  flightNumber: string;
+  departDate: string;
+  departTime: string;
+  arrivalTime: string;
+  returnDate: string;
+  returnTime: string;
+  stops: string;
+  baggage: string;
+  cabinClass: string;
+  seatsLeft: string;
+  notes: string;
+}
+
+export interface FlightFields extends FlightPublicFields {
+  adminCost: string;
+  companyPrice: string;
+  travelerPrice: string;
+}
+
+export interface FlightRecord extends FlightFields {
+  id: string;
+  updatedBy?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const EMPTY_FLIGHT_FIELDS: FlightFields = {
+  tripType: 'oneway',
+  fromCode: 'BGW',
+  toCode: 'MHD',
+  airline: '',
+  flightNumber: '',
+  departDate: '',
+  departTime: '',
+  arrivalTime: '',
+  returnDate: '',
+  returnTime: '',
+  stops: 'مباشر',
+  baggage: '30 كغم',
+  cabinClass: 'اقتصادية',
+  seatsLeft: '',
+  notes: '',
+  adminCost: '',
+  companyPrice: '',
+  travelerPrice: '',
+};
+
+export const AIRLINE_PRESETS = [
+  'Iraqi Airways',
+  'Mahan Air',
+  'Zagros Airlines',
+  'Iran Air',
+  'Qeshm Air',
+  'ATA Airlines',
+  'Taban Air',
+  'Varesh Airlines',
+  'Caspian Airlines',
+  'Kish Air',
+  'Aseman Airlines',
+  'Sepehran Airlines',
+  'UR Airlines',
+  'Fly Baghdad',
+  'Turkish Airlines',
+  'Pegasus',
+  'flydubai',
+  'Air Arabia',
+  'Qatar Airways',
+  'Royal Jordanian',
+  'MEA',
+];
+
 export interface BannerAd {
   id: string;
   title: string;
@@ -825,5 +903,58 @@ export function formatGroupTextForAudience(
   return lines.join('\n');
 }
 
+export function formatFlightTextForAudience(
+  f: FlightRecord,
+  audience: 'admin' | 'company' | 'traveler' | 'public',
+  options?: {
+    currency?: CurrencyMode;
+    exchangeRate?: number;
+    lang?: 'ar' | 'en';
+    passengers?: number;
+    brandTitle?: string;
+  }
+): string {
+  const currency = options?.currency ?? 'USD';
+  const rate = options?.exchangeRate ?? 0;
+  const en = options?.lang === 'en';
+  const passengers = options?.passengers ?? 1;
+  const fmt = (raw: string, fallback = '—') => {
+    if (!raw) return fallback;
+    if (rate > 0) {
+      const amount = parseUsdAmount(raw);
+      if (amount !== null) {
+        const iqd = formatIqdFromUsd(amount, rate, en ? 'en' : 'ar');
+        return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
+      }
+    }
+    return raw;
+  };
 
+  const lines: string[] = [];
+  if (options?.brandTitle) lines.push(options.brandTitle);
+  lines.push(`${f.fromCode} → ${f.toCode} (${f.tripType === 'oneway' ? (en ? 'One-Way' : 'ذهاب فقط') : (en ? 'Round-Trip' : 'ذهاب وعودة')})`);
+  lines.push(`${en ? 'Airline' : 'الناقل'}: ${f.airline}${f.flightNumber ? ` (${f.flightNumber})` : ''}`);
+  if (f.departDate || f.departTime) {
+    lines.push(`${en ? 'Departure' : 'الذهاب'}: ${[f.departDate, f.departTime && f.arrivalTime ? `${f.departTime} → ${f.arrivalTime}` : f.departTime].filter(Boolean).join(' · ')}`);
+  }
+  if (f.tripType === 'roundtrip' && (f.returnDate || f.returnTime)) {
+    lines.push(`${en ? 'Return' : 'العودة'}: ${[f.returnDate, f.returnTime].filter(Boolean).join(' · ')}`);
+  }
+  if (f.stops) lines.push(`${en ? 'Stops' : 'التوقف'}: ${f.stops}`);
+  if (f.baggage) lines.push(`${en ? 'Baggage' : 'الأمتعة'}: ${f.baggage}`);
+  if (f.cabinClass) lines.push(`${en ? 'Class' : 'الدرجة'}: ${f.cabinClass}`);
+  if (passengers > 1) lines.push(`${en ? 'Passengers' : 'عدد المسافرين'}: ${passengers}`);
 
+  if (audience === 'admin') {
+    if (f.adminCost) lines.push(`${en ? 'Cost' : 'التكلفة'}: ${fmt(f.adminCost)}`);
+    if (f.companyPrice) lines.push(`${en ? 'Company Price' : 'سعر الشركات'}: ${fmt(f.companyPrice)}`);
+    if (f.travelerPrice) lines.push(`${en ? 'Traveler Price' : 'سعر المسافر'}: ${fmt(f.travelerPrice)}`);
+  } else if (audience === 'company') {
+    if (f.companyPrice) lines.push(`${en ? 'Company Price' : 'سعر الشركات'}: ${fmt(f.companyPrice)}`);
+  } else if (audience === 'traveler') {
+    if (f.travelerPrice) lines.push(`${en ? 'Price' : 'السعر'}: ${fmt(f.travelerPrice)}`);
+  }
+
+  if (f.notes) lines.push(`${en ? 'Notes' : 'ملاحظات'}: ${f.notes}`);
+  return lines.join('\n');
+}
