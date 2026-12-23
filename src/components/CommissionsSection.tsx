@@ -18,6 +18,7 @@ import {
   type CommissionDraftInput,
   type CommissionRule,
 } from '../lib/constants';
+import { getCommissionCategoryLabel, useLanguage } from '../lib/i18n';
 
 interface CommissionsSectionProps {
   commissions: CommissionRule[];
@@ -42,6 +43,7 @@ export function CommissionsSection({
   onDelete,
   onNotify,
 }: CommissionsSectionProps) {
+  const { lang, t } = useLanguage();
   const [filterCat, setFilterCat] = useState<'all' | CommissionCategory>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -78,11 +80,17 @@ export function CommissionsSection({
     const cleanTitle = title.trim().slice(0, FIELD_LIMITS.commissionTitle);
     const cleanAmount = amount.trim().slice(0, FIELD_LIMITS.commissionAmount);
     if (!cleanTitle) {
-      onNotify('يرجى كتابة اسم الشركة أو شركة الطيران أو الخدمة.', 'error');
+      onNotify(
+        t('يرجى كتابة اسم الشركة أو شركة الطيران أو الخدمة.', 'Please enter the airline, company, or service name.'),
+        'error'
+      );
       return;
     }
     if (!cleanAmount) {
-      onNotify('يرجى كتابة نسبة أو قيمة العمولة (مثلاً: 5% أو 15$).', 'error');
+      onNotify(
+        t('يرجى كتابة نسبة أو قيمة العمولة (مثلاً: 5% أو 15$).', 'Please enter the commission percentage or amount (e.g. 5% or $15).'),
+        'error'
+      );
       return;
     }
 
@@ -99,18 +107,19 @@ export function CommissionsSection({
   };
 
   const handleCopy = async (item: CommissionRule) => {
+    const catLabel = getCommissionCategoryLabel(item.category, lang);
     const lines = [
-      `${item.title} (${item.category})`,
-      `العمولة: ${item.amount}`,
+      `${item.title} (${catLabel})`,
+      `${t('العمولة:', 'Commission:')} ${item.amount}`,
     ];
-    if (item.details) lines.push(`تفاصيل: ${item.details}`);
+    if (item.details) lines.push(`${t('تفاصيل:', 'Details:')} ${item.details}`);
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopiedId(item.id);
-      onNotify('تم نسخ تفاصيل العمولة.');
+      onNotify(t('تم نسخ تفاصيل العمولة.', 'Commission details copied.'));
       window.setTimeout(() => setCopiedId(null), 1800);
     } catch {
-      onNotify('تعذّر النسخ التلقائي.', 'error');
+      onNotify(t('تعذّر النسخ التلقائي.', 'Could not copy automatically.'), 'error');
     }
   };
 
@@ -128,25 +137,31 @@ export function CommissionsSection({
             </span>
             <div>
               <h2 className="font-display text-lg font-extrabold text-[#082653] sm:text-xl dark:text-white">
-                قسم العمولات الخاص بالشركات
+                {t('قسم العمولات الخاص بالشركات', 'Partner Commissions')}
               </h2>
               <p className="text-xs text-slate-500 sm:text-sm dark:text-slate-400">
                 {isAdmin
-                  ? 'يظهر هذا القسم للإدارة والشركات المعتمدة فقط — مخفي تماماً عن المسافرين والزوار.'
-                  : 'جدول العمولات والنسب المعتمدة للشركات السياحية الشريكة.'}
+                  ? t(
+                      'يظهر هذا القسم للإدارة والشركات المعتمدة فقط — مخفي تماماً عن المسافرين والزوار.',
+                      'Visible only to Admin and approved partner companies — hidden from travelers and guests.'
+                    )
+                  : t(
+                      'جدول العمولات والنسب المعتمدة للشركات السياحية الشريكة.',
+                      'Approved commission rates for partner travel companies.'
+                    )}
               </p>
             </div>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-[#082653] dark:bg-sky-950/50 dark:text-sky-300">
             <Building2 className="h-3.5 w-3.5" />
-            <span>للشركات فقط</span>
+            <span>{t('للشركات فقط', 'Companies Only')}</span>
           </span>
         </div>
 
         {/* Company-specific private note from Admin if present */}
         {!isAdmin && companyPersonalNote ? (
           <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs leading-6 text-emerald-900 sm:text-sm dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200">
-            <strong className="ml-1.5">ملاحظة / عمولة خاصة بحسابكم:</strong>
+            <strong className="me-1.5">{t('ملاحظة / عمولة خاصة بحسابكم:', 'Special note / commission for your account:')}</strong>
             <span>{companyPersonalNote}</span>
           </div>
         ) : null}
@@ -157,7 +172,9 @@ export function CommissionsSection({
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-[#101c30]">
           <div className="mb-4 flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
             <h3 className="font-display text-base font-bold text-[#082653] dark:text-white">
-              {editingId ? 'تعديل العمولة' : 'إضافة عمولة جديدة (للإدارة فقط)'}
+              {editingId
+                ? t('تعديل العمولة', 'Edit Commission')
+                : t('إضافة عمولة جديدة (للإدارة فقط)', 'Add New Commission (Admin Only)')}
             </h3>
             {editingId ? (
               <button
@@ -166,7 +183,7 @@ export function CommissionsSection({
                 className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
               >
                 <X className="h-3.5 w-3.5" />
-                إلغاء
+                {t('إلغاء', 'Cancel')}
               </button>
             ) : null}
           </div>
@@ -174,33 +191,33 @@ export function CommissionsSection({
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-12">
             <div className="sm:col-span-5">
               <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                اسم الطيران أو الشركة أو الخدمة
+                {t('اسم الطيران أو الشركة أو الخدمة', 'Airline, Company or Service')}
               </label>
               <input
                 maxLength={FIELD_LIMITS.commissionTitle}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="مثال: الخطوط الجوية العراقية / فلاي بغداد"
+                placeholder={t('مثال: الخطوط الجوية العراقية / فلاي بغداد', 'e.g. Iraqi Airways / Fly Baghdad')}
                 className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
             </div>
 
             <div className="sm:col-span-4">
               <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                نسبة أو قيمة العمولة (%)
+                {t('نسبة أو قيمة العمولة (%)', 'Commission Rate / Amount (%)')}
               </label>
               <input
                 maxLength={FIELD_LIMITS.commissionAmount}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder="مثال: 5% أو 15$"
+                placeholder={t('مثال: 5% أو 15$', 'e.g. 5% or $15')}
                 className="tabular-nums w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
             </div>
 
             <div className="sm:col-span-3">
               <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                القسم
+                {t('القسم', 'Category')}
               </label>
               <select
                 value={category}
@@ -209,7 +226,7 @@ export function CommissionsSection({
               >
                 {COMMISSION_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {getCommissionCategoryLabel(cat, lang)}
                   </option>
                 ))}
               </select>
@@ -217,14 +234,17 @@ export function CommissionsSection({
 
             <div className="sm:col-span-12">
               <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                ملاحظات أو شروط (اختياري)
+                {t('ملاحظات أو شروط (اختياري)', 'Notes or Terms (optional)')}
               </label>
               <textarea
                 rows={2}
                 maxLength={FIELD_LIMITS.commissionDetails}
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
-                placeholder="مثال: تُحسب من السعر الأساسي للتذكرة (بدون الضرائب)..."
+                placeholder={t(
+                  'مثال: تُحسب من السعر الأساسي للتذكرة (بدون الضرائب)...',
+                  'e.g. Calculated on base ticket fare excluding taxes...'
+                )}
                 className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
             </div>
@@ -241,10 +261,10 @@ export function CommissionsSection({
               <Plus className="h-4 w-4" />
               <span>
                 {saving
-                  ? 'جاري الحفظ...'
+                  ? t('جاري الحفظ...', 'Saving...')
                   : editingId
-                  ? 'حفظ تعديلات العمولة'
-                  : 'إضافة العمولة'}
+                  ? t('حفظ تعديلات العمولة', 'Save Changes')
+                  : t('إضافة العمولة', 'Add Commission')}
               </span>
             </button>
           </div>
@@ -266,7 +286,9 @@ export function CommissionsSection({
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-200'
               }`}
             >
-              {cat === 'all' ? `الكل (${commissions.length})` : cat}
+              {cat === 'all'
+                ? t(`الكل (${commissions.length})`, `All (${commissions.length})`)
+                : getCommissionCategoryLabel(cat, lang)}
             </button>
           );
         })}
@@ -282,8 +304,11 @@ export function CommissionsSection({
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-400">
           {isAdmin
-            ? 'لا توجد عمولات مضافة في هذا القسم بعد. استخدم النموذج أعلاه لإضافة أول عمولة.'
-            : 'لا توجد عمولات مضافة في هذا القسم حالياً.'}
+            ? t(
+                'لا توجد عمولات مضافة في هذا القسم بعد. استخدم النموذج أعلاه لإضافة أول عمولة.',
+                'No commissions in this category yet. Use the form above to add one.'
+              )
+            : t('لا توجد عمولات مضافة في هذا القسم حالياً.', 'No commissions available in this category right now.')}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
@@ -296,7 +321,7 @@ export function CommissionsSection({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      {item.category}
+                      {getCommissionCategoryLabel(item.category, lang)}
                     </span>
                     <h3 className="font-display mt-0.5 text-base font-extrabold text-[#082653] dark:text-white">
                       {item.title}
@@ -331,7 +356,7 @@ export function CommissionsSection({
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
-                  <span>{copiedId === item.id ? 'تم النسخ' : 'نسخ'}</span>
+                  <span>{copiedId === item.id ? t('تم النسخ', 'Copied') : t('نسخ', 'Copy')}</span>
                 </button>
 
                 {isAdmin ? (
@@ -343,16 +368,16 @@ export function CommissionsSection({
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
-                      <span>تعديل</span>
+                      <span>{t('تعديل', 'Edit')}</span>
                     </button>
                     <button
                       type="button"
                       disabled={saving}
                       onClick={() => onDelete(item.id)}
-                      className="mr-auto inline-flex cursor-pointer items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+                      className="ms-auto inline-flex cursor-pointer items-center gap-1 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>حذف</span>
+                      <span>{t('حذف', 'Delete')}</span>
                     </button>
                   </>
                 ) : null}

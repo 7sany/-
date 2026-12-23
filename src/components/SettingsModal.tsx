@@ -32,7 +32,6 @@ import {
   darkenHex,
   formatIqdNumber,
   getContrastingTextColor,
-  getRoleLabel,
   normalizeArabicDigits,
   normalizeMapUrl,
   type BannerAd,
@@ -44,6 +43,7 @@ import {
   type CompanySettings,
   type ThemeMode,
 } from '../lib/constants';
+import { getClientRoleLabel, getPaletteLabel, useLanguage } from '../lib/i18n';
 import { BannerManager } from './BannerManager';
 
 export type SettingsTab = 'appearance' | 'branding' | 'company' | 'banners' | 'clients' | 'data';
@@ -119,6 +119,8 @@ export function SettingsModal({
   onAdminSignIn,
   onNotify,
 }: SettingsModalProps) {
+  const { lang, isEn, t } = useLanguage();
+  const iqdUnit = isEn ? 'IQD' : 'د.ع';
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<BrandingSettings>(branding);
   const [companyDraft, setCompanyDraft] = useState<CompanySettings>(companyInfo);
@@ -167,16 +169,24 @@ export function SettingsModal({
     e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      onNotify('يرجى اختيار ملف صورة صالح (PNG أو JPG أو WebP).', 'error');
+      onNotify(
+        t('يرجى اختيار ملف صورة صالح (PNG أو JPG أو WebP).', 'Please choose a valid image file (PNG, JPG, or WebP).'),
+        'error'
+      );
       return;
     }
     setCompressingLogo(true);
     try {
       const dataUrl = await compressLogoImage(file);
       setDraft((prev) => ({ ...prev, logoDataUrl: dataUrl }));
-      onNotify('تم تجهيز الشعار الجديد. اضغط «حفظ ومزامنة للجميع» لتطبيقه.');
+      onNotify(
+        t(
+          'تم تجهيز الشعار الجديد. اضغط «حفظ ومزامنة للجميع» لتطبيقه.',
+          'New logo is ready. Press "Save & Sync for Everyone" to apply it.'
+        )
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'تعذّر معالجة الصورة.', 'error');
+      onNotify(err instanceof Error ? err.message : t('تعذّر معالجة الصورة.', 'Failed to process image.'), 'error');
     } finally {
       setCompressingLogo(false);
     }
@@ -193,10 +203,13 @@ export function SettingsModal({
     try {
       await navigator.clipboard.writeText(LEGACY_EXPORT_COMMAND);
       setCopiedCmd(true);
-      onNotify('تم نسخ أمر الاستخراج.');
+      onNotify(t('تم نسخ أمر الاستخراج.', 'Export command copied.'));
       setTimeout(() => setCopiedCmd(false), 2500);
     } catch {
-      onNotify('تعذّر النسخ التلقائي. انسخ الأمر يدوياً من المربع.', 'error');
+      onNotify(
+        t('تعذّر النسخ التلقائي. انسخ الأمر يدوياً من المربع.', 'Auto-copy failed. Please copy the command manually from the box.'),
+        'error'
+      );
     }
   };
 
@@ -236,12 +249,12 @@ export function SettingsModal({
       <div className="my-auto w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6 dark:border-slate-700 dark:bg-[#101c30]">
         <div className="mb-4 flex items-center justify-between gap-4">
           <h2 id="settings-modal-title" className="font-display text-lg font-bold text-[#082653] dark:text-white">
-            الإعدادات والبيانات
+            {t('الإعدادات والبيانات', 'Settings & Data')}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق"
+            aria-label={t('إغلاق', 'Close')}
             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
             <X className="h-5 w-5" />
@@ -250,28 +263,30 @@ export function SettingsModal({
 
         <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:mb-6 sm:flex sm:flex-wrap dark:bg-slate-800/80">
           <button type="button" onClick={() => setTab('appearance')} className={tabBtnClass(tab === 'appearance')}>
-            المظهر
+            {t('المظهر', 'Appearance')}
           </button>
           <button type="button" onClick={() => setTab('branding')} className={tabBtnClass(tab === 'branding')}>
-            الهوية واللوغو
+            {t('الهوية واللوغو', 'Branding')}
           </button>
           {isAdmin ? (
             <button type="button" onClick={() => setTab('company')} className={tabBtnClass(tab === 'company')}>
-              الشركة والدولار
+              {t('الشركة والدولار', 'Company & USD')}
             </button>
           ) : null}
           {isAdmin ? (
             <button type="button" onClick={() => setTab('banners')} className={tabBtnClass(tab === 'banners')}>
-              الإعلانات والصور
+              {t('الإعلانات والصور', 'Banners')}
             </button>
           ) : null}
           {isAdmin ? (
             <button type="button" onClick={() => setTab('clients')} className={tabBtnClass(tab === 'clients')}>
-              {pendingCount > 0 ? `العملاء (${pendingCount})` : 'العملاء والشركات'}
+              {pendingCount > 0
+                ? t(`العملاء (${pendingCount})`, `Clients (${pendingCount})`)
+                : t('العملاء والشركات', 'Clients')}
             </button>
           ) : null}
           <button type="button" onClick={() => setTab('data')} className={tabBtnClass(tab === 'data')}>
-            {isAdmin ? 'المشاركة والبيانات' : 'النسخ الاحتياطي'}
+            {isAdmin ? t('المشاركة والبيانات', 'Share & Data') : t('النسخ الاحتياطي', 'Backup')}
           </button>
         </div>
 
@@ -279,13 +294,16 @@ export function SettingsModal({
         {tab === 'appearance' ? (
           <div className="space-y-4">
             <p className="text-sm leading-7 text-slate-600 dark:text-slate-300">
-              اختر وضع العرض المناسب لك على هذا الجهاز. هذا الاختيار خاص بمتصفحك ولا يغيّر المظهر عند الآخرين.
+              {t(
+                'اختر وضع العرض المناسب لك على هذا الجهاز. هذا الاختيار خاص بمتصفحك ولا يغيّر المظهر عند الآخرين.',
+                'Choose your preferred display theme on this device. This applies only to your browser and does not affect other users.'
+              )}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {[
-                { id: 'light' as ThemeMode, label: 'وضع نهاري', desc: 'خلفية فاتحة واضحة', Icon: Sun },
-                { id: 'dark' as ThemeMode, label: 'وضع ليلي', desc: 'مريح للعين بالإضاءة الخافتة', Icon: Moon },
-                { id: 'system' as ThemeMode, label: 'حسب النظام', desc: 'يتبع إعدادات جهازك تلقائياً', Icon: Monitor },
+                { id: 'light' as ThemeMode, label: t('وضع نهاري', 'Light Mode'), desc: t('خلفية فاتحة واضحة', 'Bright and clear background'), Icon: Sun },
+                { id: 'dark' as ThemeMode, label: t('وضع ليلي', 'Dark Mode'), desc: t('مريح للعين بالإضاءة الخافتة', 'Comfortable in low light'), Icon: Moon },
+                { id: 'system' as ThemeMode, label: t('حسب النظام', 'System'), desc: t('يتبع إعدادات جهازك تلقائياً', 'Follows your device theme'), Icon: Monitor },
               ].map(({ id, label, desc, Icon }) => {
                 const active = themeMode === id;
                 return (
@@ -293,7 +311,7 @@ export function SettingsModal({
                     key={id}
                     type="button"
                     onClick={() => onChangeTheme(id)}
-                    className={`flex cursor-pointer flex-col items-start gap-2.5 rounded-xl border p-4 text-right transition ${
+                    className={`flex cursor-pointer flex-col items-start gap-2.5 rounded-xl border p-4 text-start transition ${
                       active
                         ? 'border-[var(--brand-primary)] bg-slate-50 ring-1 ring-[var(--brand-primary)]/20 dark:border-sky-400 dark:bg-slate-800/80 dark:ring-sky-400/20'
                         : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:border-slate-600'
@@ -324,7 +342,7 @@ export function SettingsModal({
               <div className="flex min-w-0 items-center gap-3.5">
                 <img
                   src={previewLogo}
-                  alt="معاينة الشعار"
+                  alt={t('معاينة الشعار', 'Logo preview')}
                   referrerPolicy="no-referrer"
                   className="h-14 w-14 shrink-0 rounded-xl bg-black/20 object-contain p-1"
                 />
@@ -337,7 +355,7 @@ export function SettingsModal({
                 className="shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold"
                 style={{ backgroundColor: draft.accentColor, color: accentTextColor }}
               >
-                إضافة فيزا
+                {t('إضافة فيزا', 'Add Visa')}
               </span>
             </div>
 
@@ -345,14 +363,19 @@ export function SettingsModal({
               <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
                 <div className="flex items-center gap-2.5">
                   <Lock className="h-4 w-4 shrink-0" />
-                  <span>تغيير اللوغو والألوان للجميع متاح فقط بعد تسجيل دخول الإدارة.</span>
+                  <span>
+                    {t(
+                      'تغيير اللوغو والألوان للجميع متاح فقط بعد تسجيل دخول الإدارة.',
+                      'Changing the logo and colors for everyone is only available after Admin sign-in.'
+                    )}
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={onAdminSignIn}
                   className="shrink-0 cursor-pointer rounded-lg bg-amber-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-amber-800 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
                 >
-                  دخول الإدارة
+                  {t('دخول الإدارة', 'Admin Sign In')}
                 </button>
               </div>
             ) : null}
@@ -360,7 +383,7 @@ export function SettingsModal({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  اسم التطبيق / العلامة
+                  {t('اسم التطبيق / العلامة', 'App / Brand Name')}
                 </label>
                 <input
                   disabled={!isAdmin}
@@ -373,7 +396,7 @@ export function SettingsModal({
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  الوصف الفرعي
+                  {t('الوصف الفرعي', 'Subtitle')}
                 </label>
                 <input
                   disabled={!isAdmin}
@@ -386,9 +409,13 @@ export function SettingsModal({
             </div>
 
             <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">شعار الشركة (اللوغو)</span>
-                <span className="text-xs text-slate-400">يتم ضغطه تلقائياً ليبقى مجانياً وسريعاً</span>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {t('شعار الشركة (اللوغو)', 'Company Logo')}
+                </span>
+                <span className="text-xs text-slate-400">
+                  {t('يتم ضغطه تلقائياً ليبقى مجانياً وسريعاً', 'Auto-compressed to stay fast and free')}
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <input
@@ -405,7 +432,9 @@ export function SettingsModal({
                   className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                 >
                   <ImagePlus className="h-4 w-4" />
-                  {compressingLogo ? 'جاري تجهيز الشعار...' : 'رفع شعار جديد'}
+                  {compressingLogo
+                    ? t('جاري تجهيز الشعار...', 'Preparing logo...')
+                    : t('رفع شعار جديد', 'Upload New Logo')}
                 </button>
                 <button
                   type="button"
@@ -414,7 +443,7 @@ export function SettingsModal({
                   className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  الشعار الافتراضي
+                  {t('الشعار الافتراضي', 'Default Logo')}
                 </button>
               </div>
             </div>
@@ -422,7 +451,7 @@ export function SettingsModal({
             <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
               <div className="mb-2.5 flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 <Palette className="h-4 w-4" />
-                <span>ألوان الهوية البصرية</span>
+                <span>{t('ألوان الهوية البصرية', 'Brand Color Palette')}</span>
               </div>
               <div className="mb-4 flex flex-wrap gap-2">
                 {COLOR_PALETTES.map((p) => {
@@ -451,7 +480,7 @@ export function SettingsModal({
                         <span className="inline-block h-3.5 w-3.5 rounded-sm" style={{ backgroundColor: p.primaryColor }} />
                         <span className="inline-block h-3.5 w-3.5 rounded-sm" style={{ backgroundColor: p.accentColor }} />
                       </span>
-                      <span>{p.name}</span>
+                      <span>{getPaletteLabel(p.id, p.name, lang)}</span>
                     </button>
                   );
                 })}
@@ -459,7 +488,7 @@ export function SettingsModal({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200">
-                  <span>اللون الأساسي</span>
+                  <span>{t('اللون الأساسي', 'Primary Color')}</span>
                   <span className="flex items-center gap-2">
                     <span className="tabular-nums text-slate-500 dark:text-slate-400" dir="ltr">
                       {draft.primaryColor}
@@ -475,7 +504,7 @@ export function SettingsModal({
                 </label>
 
                 <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200">
-                  <span>اللون المساعد (الأزرار)</span>
+                  <span>{t('اللون المساعد (الأزرار)', 'Accent Color (Buttons)')}</span>
                   <span className="flex items-center gap-2">
                     <span className="tabular-nums text-slate-500 dark:text-slate-400" dir="ltr">
                       {draft.accentColor}
@@ -500,7 +529,7 @@ export function SettingsModal({
                   onClick={() => setDraft(DEFAULT_BRANDING)}
                   className="cursor-pointer text-xs font-semibold text-slate-500 underline-offset-4 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
                 >
-                  استعادة ألوان وهوية سفير بغداد الافتراضية
+                  {t('استعادة ألوان وهوية سفير بغداد الافتراضية', 'Restore default Safir Baghdad colors & branding')}
                 </button>
                 <button
                   type="button"
@@ -508,7 +537,7 @@ export function SettingsModal({
                   onClick={() => onSaveBranding(draft)}
                   className="brand-primary-bg cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
                 >
-                  {savingBranding ? 'جاري المزامنة...' : 'حفظ ومزامنة للجميع'}
+                  {savingBranding ? t('جاري المزامنة...', 'Syncing...') : t('حفظ ومزامنة للجميع', 'Save & Sync for Everyone')}
                 </button>
               </div>
             ) : null}
@@ -541,7 +570,13 @@ export function SettingsModal({
 
           const handleAddPhone = () => {
             if (companyDraft.phones.length >= FIELD_LIMITS.maxPhones) {
-              onNotify(`يمكن إضافة حتى ${FIELD_LIMITS.maxPhones} أرقام كحد أقصى.`, 'error');
+              onNotify(
+                t(
+                  `يمكن إضافة حتى ${FIELD_LIMITS.maxPhones} أرقام كحد أقصى.`,
+                  `You can add up to ${FIELD_LIMITS.maxPhones} phone numbers maximum.`
+                ),
+                'error'
+              );
               return;
             }
             setCompanyDraft((prev) => ({
@@ -574,12 +609,24 @@ export function SettingsModal({
 
             const normalizedUrl = normalizeMapUrl(companyDraft.locationUrl);
             if (normalizedUrl && !/^https?:\/\/[^\s]+$/i.test(normalizedUrl)) {
-              onNotify('رابط موقع الشركة غير صالح. يرجى لصق رابط Google Maps يبدأ بـ https://', 'error');
+              onNotify(
+                t(
+                  'رابط موقع الشركة غير صالح. يرجى لصق رابط Google Maps يبدأ بـ https://',
+                  'Invalid company location URL. Please paste a Google Maps link starting with https://'
+                ),
+                'error'
+              );
               return;
             }
 
             if (computedRatePerUsd > FIELD_LIMITS.maxExchangeRate) {
-              onNotify('قيمة سعر الدولار مرتفعة جداً. يرجى التحقق من الرقم المدخل.', 'error');
+              onNotify(
+                t(
+                  'قيمة سعر الدولار مرتفعة جداً. يرجى التحقق من الرقم المدخل.',
+                  'USD exchange rate is too high. Please check the entered number.'
+                ),
+                'error'
+              );
               return;
             }
 
@@ -607,7 +654,7 @@ export function SettingsModal({
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-bold text-[#082653] dark:text-white">
                     <ArrowLeftRight className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
-                    <span>سعر صرف الدولار اليومي (USD ⇄ IQD)</span>
+                    <span>{t('سعر صرف الدولار اليومي (USD ⇄ IQD)', 'Daily USD Exchange Rate (USD ⇄ IQD)')}</span>
                   </div>
                   <div className="flex rounded-lg bg-slate-200/70 p-0.5 text-[11px] font-bold dark:bg-slate-800">
                     <button
@@ -619,7 +666,7 @@ export function SettingsModal({
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      لكل 100 دولار
+                      {t('لكل 100 دولار', 'Per $100')}
                     </button>
                     <button
                       type="button"
@@ -630,13 +677,16 @@ export function SettingsModal({
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      لكل 1 دولار
+                      {t('لكل 1 دولار', 'Per $1')}
                     </button>
                   </div>
                 </div>
 
                 <p className="mb-3 text-xs leading-6 text-slate-500 dark:text-slate-400">
-                  حدّث سعر الدولار يومياً حتى يكدر المسافر أو الشركة يحوّلون جميع الأسعار من الدولار إلى الدينار العراقي تلقائياً.
+                  {t(
+                    'حدّث سعر الدولار يومياً حتى يكدر المسافر أو الشركة يحوّلون جميع الأسعار من الدولار إلى الدينار العراقي تلقائياً.',
+                    'Update the USD rate daily so travelers and partners can convert all prices from USD to IQD automatically.'
+                  )}
                 </p>
 
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -647,11 +697,15 @@ export function SettingsModal({
                       dir="ltr"
                       value={rateInput}
                       onChange={(e) => setRateInput(e.target.value)}
-                      placeholder={rateUnit === '100' ? 'مثال: 150000' : 'مثال: 1500'}
-                      className="tabular-nums w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 pl-12 text-sm font-bold text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      placeholder={
+                        rateUnit === '100'
+                          ? t('مثال: 150000', 'e.g., 150000')
+                          : t('مثال: 1500', 'e.g., 1500')
+                      }
+                      className="tabular-nums w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 ps-3.5 pe-14 text-sm font-bold text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                     />
-                    <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                      د.ع
+                    <span className="pointer-events-none absolute top-1/2 end-3 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                      {iqdUnit}
                     </span>
                   </div>
                   {rateInput ? (
@@ -660,28 +714,31 @@ export function SettingsModal({
                       onClick={() => setRateInput('')}
                       className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                     >
-                      إيقاف التحويل
+                      {t('إيقاف التحويل', 'Disable Conversion')}
                     </button>
                   ) : null}
                 </div>
 
                 {computedRatePerUsd > 0 ? (
                   <div className="tabular-nums mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                    <span>1$ = {formatIqdNumber(computedRatePerUsd)} د.ع</span>
+                    <span>1$ = {formatIqdNumber(computedRatePerUsd)} {iqdUnit}</span>
                     <span aria-hidden="true">·</span>
-                    <span>100$ = {formatIqdNumber(computedRatePerUsd * 100)} د.ع</span>
+                    <span>100$ = {formatIqdNumber(computedRatePerUsd * 100)} {iqdUnit}</span>
                     {companyInfo.rateUpdatedDate ? (
                       <>
                         <span aria-hidden="true">·</span>
                         <span className="font-normal text-slate-500 dark:text-slate-400">
-                          آخر تحديث: {companyInfo.rateUpdatedDate}
+                          {t(`آخر تحديث: ${companyInfo.rateUpdatedDate}`, `Updated: ${companyInfo.rateUpdatedDate}`)}
                         </span>
                       </>
                     ) : null}
                   </div>
                 ) : (
                   <div className="mt-2 text-xs text-slate-400 dark:text-slate-500">
-                    اتركه فارغاً إذا ما تريد تفعيل التحويل للدينار العراقي حالياً.
+                    {t(
+                      'اتركه فارغاً إذا ما تريد تفعيل التحويل للدينار العراقي حالياً.',
+                      'Leave empty if you do not want to enable IQD conversion right now.'
+                    )}
                   </div>
                 )}
               </div>
@@ -690,12 +747,12 @@ export function SettingsModal({
               <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
                 <div className="mb-3 flex items-center gap-2 text-sm font-bold text-[#082653] dark:text-white">
                   <MapPin className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
-                  <span>موقع الشركة (رابط مباشر)</span>
+                  <span>{t('موقع الشركة (رابط مباشر)', 'Company Location (Direct Link)')}</span>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      وصف العنوان (اختياري)
+                      {t('وصف العنوان (اختياري)', 'Address Label (optional)')}
                     </label>
                     <input
                       maxLength={FIELD_LIMITS.locationLabel}
@@ -703,13 +760,13 @@ export function SettingsModal({
                       onChange={(e) =>
                         setCompanyDraft((prev) => ({ ...prev, locationLabel: e.target.value }))
                       }
-                      placeholder="مثال: بغداد - الكرادة - شارع ..."
+                      placeholder={t('مثال: بغداد - الكرادة - شارع ...', 'e.g., Baghdad - Karrada - St...')}
                       className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      رابط Google Maps
+                      {t('رابط Google Maps', 'Google Maps Link')}
                     </label>
                     <input
                       dir="ltr"
@@ -730,7 +787,7 @@ export function SettingsModal({
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-bold text-[#082653] dark:text-white">
                     <Phone className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
-                    <span>أرقام الشركة (اتصال + واتساب)</span>
+                    <span>{t('أرقام الشركة (اتصال + واتساب)', 'Company Numbers (Call + WhatsApp)')}</span>
                   </div>
                   <button
                     type="button"
@@ -738,16 +795,27 @@ export function SettingsModal({
                     className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    إضافة رقم
+                    {t('إضافة رقم', 'Add Number')}
                   </button>
                 </div>
                 <p className="mb-3 text-xs leading-6 text-slate-500 dark:text-slate-400">
-                  من يضغط الزبون على أي رقم بزر «معلومات الشركة» راح يخيره بين <strong>اتصال هاتفي</strong> أو <strong>واتساب مباشر</strong> (الأرقام العراقية مثل <span dir="ltr">0770...</span> تتحول تلقائياً لـ <span dir="ltr">+964</span>).
+                  {isEn ? (
+                    <>
+                      When a customer taps any number in "Company Info", they can choose between a <strong>phone call</strong> or <strong>direct WhatsApp</strong> (Iraqi numbers like <span dir="ltr">0770...</span> convert automatically to <span dir="ltr">+964</span>).
+                    </>
+                  ) : (
+                    <>
+                      من يضغط الزبون على أي رقم بزر «معلومات الشركة» راح يخيره بين <strong>اتصال هاتفي</strong> أو <strong>واتساب مباشر</strong> (الأرقام العراقية مثل <span dir="ltr">0770...</span> تتحول تلقائياً لـ <span dir="ltr">+964</span>).
+                    </>
+                  )}
                 </p>
 
                 {companyDraft.phones.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                    لا توجد أرقام مضافة بعد. اضغط «إضافة رقم» لإضافة أول رقم للشركة.
+                    {t(
+                      'لا توجد أرقام مضافة بعد. اضغط «إضافة رقم» لإضافة أول رقم للشركة.',
+                      'No phone numbers added yet. Press "Add Number" to add the first one.'
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -760,7 +828,7 @@ export function SettingsModal({
                           maxLength={FIELD_LIMITS.phoneLabel}
                           value={item.label}
                           onChange={(e) => handleUpdatePhone(idx, 'label', e.target.value)}
-                          placeholder="اسم القسم (مثلاً: قسم الفيزا)"
+                          placeholder={t('اسم القسم (مثلاً: قسم الفيزا)', 'Department (e.g., Visa Desk)')}
                           className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                         />
                         <input
@@ -775,7 +843,7 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={() => handleRemovePhone(idx)}
-                          aria-label="حذف الرقم"
+                          aria-label={t('حذف الرقم', 'Remove number')}
                           className="inline-flex cursor-pointer items-center justify-center rounded-lg px-2.5 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -793,7 +861,9 @@ export function SettingsModal({
                   onClick={handleSaveCompany}
                   className="brand-primary-bg cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
                 >
-                  {savingCompanyInfo ? 'جاري الحفظ والمزامنة...' : 'حفظ ومزامنة للجميع'}
+                  {savingCompanyInfo
+                    ? t('جاري الحفظ والمزامنة...', 'Saving & syncing...')
+                    : t('حفظ ومزامنة للجميع', 'Save & Sync for Everyone')}
                 </button>
               </div>
             </div>
@@ -817,24 +887,41 @@ export function SettingsModal({
         {tab === 'clients' && isAdmin ? (
           <div className="space-y-4">
             <p className="text-xs leading-6 text-slate-600 dark:text-slate-300">
-              أي شخص يسجّل دخول يدخل تلقائياً كـ <strong>مسافر</strong> بدون انتظار موافقة. إنت وحدك تكدر تحوّل أي حساب إلى <strong>شركة</strong> (حتى يظهر له سعر الشركات وقسم <strong>العمولات</strong>) أو <strong>محظور</strong>.
+              {isEn ? (
+                <>
+                  Anyone who signs in enters automatically as a <strong>Traveler</strong> with no approval wait. Only you can upgrade an account to <strong>Company</strong> (unlocking partner pricing and <strong>Commissions</strong>) or <strong>Blocked</strong>.
+                </>
+              ) : (
+                <>
+                  أي شخص يسجّل دخول يدخل تلقائياً كـ <strong>مسافر</strong> بدون انتظار موافقة. إنت وحدك تكدر تحوّل أي حساب إلى <strong>شركة</strong> (حتى يظهر له سعر الشركات وقسم <strong>العمولات</strong>) أو <strong>محظور</strong>.
+                </>
+              )}
             </p>
 
             <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
               {[
-                { id: 'all' as const, label: `الكل (${clients.length})` },
-                { id: 'pending' as const, label: `بانتظار الموافقة (${pendingCount})` },
+                { id: 'all' as const, label: t(`الكل (${clients.length})`, `All (${clients.length})`) },
+                { id: 'pending' as const, label: t(`بانتظار الموافقة (${pendingCount})`, `Pending (${pendingCount})`) },
                 {
                   id: 'company' as const,
-                  label: `الشركات (${clients.filter((c) => c.role === 'company').length})`,
+                  label: t(
+                    `الشركات (${clients.filter((c) => c.role === 'company').length})`,
+                    `Companies (${clients.filter((c) => c.role === 'company').length})`
+                  ),
                 },
                 {
                   id: 'traveler' as const,
-                  label: `المسافرين (${clients.filter((c) => c.role === 'traveler').length})`,
+                  label: t(
+                    `المسافرين (${clients.filter((c) => c.role === 'traveler').length})`,
+                    `Travelers (${clients.filter((c) => c.role === 'traveler').length})`
+                  ),
                 },
                 {
                   id: 'blocked' as const,
-                  label: `المحظورين (${clients.filter((c) => c.role === 'blocked').length})`,
+                  label: t(
+                    `المحظورين (${clients.filter((c) => c.role === 'blocked').length})`,
+                    `Blocked (${clients.filter((c) => c.role === 'blocked').length})`
+                  ),
                 },
               ].map((f) => (
                 <button
@@ -860,10 +947,13 @@ export function SettingsModal({
               </div>
             ) : filteredClients.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                لا توجد حسابات مسجلة في هذا القسم بعد. شارك رابط الشركات أو المسافرين من تبويب «المشاركة والبيانات».
+                {t(
+                  'لا توجد حسابات مسجلة في هذا القسم بعد. شارك رابط الشركات أو المسافرين من تبويب «المشاركة والبيانات».',
+                  'No registered accounts in this section yet. Share the company or traveler link from the "Share & Data" tab.'
+                )}
               </div>
             ) : (
-              <div className="max-h-[420px] space-y-3 overflow-y-auto pl-1">
+              <div className="max-h-[420px] space-y-3 overflow-y-auto pe-1">
                 {filteredClients.map((client) => {
                   const busy = updatingClientUid === client.uid;
                   const noteVal = noteDrafts[client.uid] ?? client.commissionNote ?? '';
@@ -899,7 +989,7 @@ export function SettingsModal({
                               : 'text-amber-700 dark:text-amber-400'
                           }`}
                         >
-                          {getRoleLabel(client.role)}
+                          {getClientRoleLabel(client.role, lang)}
                         </span>
                       </div>
 
@@ -912,7 +1002,10 @@ export function SettingsModal({
                           onChange={(e) =>
                             setNoteDrafts((prev) => ({ ...prev, [client.uid]: e.target.value }))
                           }
-                          placeholder="ملاحظة خاصة للإدارة / العمولة (مثلاً: عمولة 10$ أو خصم خاص)"
+                          placeholder={t(
+                            'ملاحظة خاصة للإدارة / العمولة (مثلاً: عمولة 10$ أو خصم خاص)',
+                            'Private admin / commission note (e.g., $10 commission or special discount)'
+                          )}
                           className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                         />
                         {noteVal !== (client.commissionNote || '') ? (
@@ -922,7 +1015,7 @@ export function SettingsModal({
                             onClick={() => onUpdateClient(client.uid, client.role, noteVal.trim())}
                             className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
                           >
-                            حفظ الملاحظة
+                            {t('حفظ الملاحظة', 'Save Note')}
                           </button>
                         ) : null}
                       </div>
@@ -936,7 +1029,7 @@ export function SettingsModal({
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#082653] px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-default disabled:opacity-45"
                         >
                           <Building2 className="h-3.5 w-3.5" />
-                          اعتماد كشركة
+                          {t('اعتماد كشركة', 'Set as Company')}
                         </button>
                         <button
                           type="button"
@@ -945,7 +1038,7 @@ export function SettingsModal({
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-default disabled:opacity-45"
                         >
                           <UserCheck className="h-3.5 w-3.5" />
-                          اعتماد كمسافر
+                          {t('اعتماد كمسافر', 'Set as Traveler')}
                         </button>
                         <button
                           type="button"
@@ -954,16 +1047,16 @@ export function SettingsModal({
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-default disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                         >
                           <Ban className="h-3.5 w-3.5" />
-                          حظر
+                          {t('حظر', 'Block')}
                         </button>
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => onDeleteClient(client.uid)}
-                          className="mr-auto inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-45 dark:text-red-400 dark:hover:bg-red-950/40"
+                          className="ms-auto inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-45 dark:text-red-400 dark:hover:bg-red-950/40"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          حذف
+                          {t('حذف', 'Delete')}
                         </button>
                       </div>
                     </div>
@@ -982,10 +1075,13 @@ export function SettingsModal({
                 {/* Admin-only two audience copy buttons */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700/80 dark:bg-slate-800/40">
                   <div className="mb-1 text-sm font-bold text-slate-900 dark:text-white">
-                    نسخ رسالة الدعوة ورابط التطبيق (للإدارة فقط)
+                    {t('نسخ رسالة الدعوة ورابط التطبيق (للإدارة فقط)', 'Copy Invite Message & App Link (Admin only)')}
                   </div>
                   <p className="mb-3.5 text-xs leading-6 text-slate-500 dark:text-slate-400">
-                    أي شخص يسجّل دخول بحساب Google يدخل فوراً كمسافر، ويظهر هنا في تبويب «العملاء والشركات» حتى تحوّله إلى شركة وقت ما تريد.
+                    {t(
+                      'أي شخص يسجّل دخول بحساب Google يدخل فوراً كمسافر، ويظهر هنا في تبويب «العملاء والشركات» حتى تحوّله إلى شركة وقت ما تريد.',
+                      'Anyone who signs in with Google enters immediately as a Traveler and appears under the "Clients" tab so you can upgrade them to Company anytime.'
+                    )}
                   </p>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <button
@@ -994,7 +1090,7 @@ export function SettingsModal({
                       className="brand-primary-bg inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white transition hover:opacity-90"
                     >
                       <Building2 className="h-4 w-4" />
-                      <span>نسخ للشركات</span>
+                      <span>{t('نسخ للشركات', 'Copy for Companies')}</span>
                     </button>
                     <button
                       type="button"
@@ -1003,7 +1099,7 @@ export function SettingsModal({
                       style={{ backgroundColor: branding.accentColor, color: accentTextColor }}
                     >
                       <UserCheck className="h-4 w-4" />
-                      <span>نسخ للمسافرين</span>
+                      <span>{t('نسخ للمسافرين', 'Copy for Travelers')}</span>
                     </button>
                   </div>
                 </div>
@@ -1014,7 +1110,15 @@ export function SettingsModal({
                     <div className="flex items-start gap-2.5 text-xs leading-6 text-amber-900 dark:text-amber-200">
                       <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
-                        يوجد <strong className="tabular-nums">{legacyPriceCount}</strong> سجل قديم يحتاج فصل الأسعار إلى قواعد الحماية الجديدة حتى لا يظهر سعر التسديد للعامة.
+                        {isEn ? (
+                          <>
+                            <strong className="tabular-nums">{legacyPriceCount}</strong> legacy record(s) need pricing separation into the protected vault so settlement prices stay hidden.
+                          </>
+                        ) : (
+                          <>
+                            يوجد <strong className="tabular-nums">{legacyPriceCount}</strong> سجل قديم يحتاج فصل الأسعار إلى قواعد الحماية الجديدة حتى لا يظهر سعر التسديد للعامة.
+                          </>
+                        )}
                       </span>
                     </div>
                     <button
@@ -1023,7 +1127,9 @@ export function SettingsModal({
                       onClick={onMigrateLegacyPrices}
                       className="shrink-0 cursor-pointer rounded-xl bg-amber-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-amber-800 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950"
                     >
-                      {migratingLegacy ? 'جاري الترقية...' : 'فصل وحماية الأسعار الآن'}
+                      {migratingLegacy
+                        ? t('جاري الترقية...', 'Upgrading...')
+                        : t('فصل وحماية الأسعار الآن', 'Separate & Protect Prices Now')}
                     </button>
                   </div>
                 ) : null}
@@ -1034,13 +1140,18 @@ export function SettingsModal({
               <button
                 type="button"
                 onClick={onExportJson}
-                className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-right transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-800"
+                className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-start transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-800"
               >
                 <Download className="h-5 w-5 shrink-0 text-slate-700 dark:text-slate-200" />
                 <div>
-                  <div className="text-sm font-bold text-slate-900 dark:text-white">تصدير البيانات (JSON)</div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-white">
+                    {t('تصدير البيانات (JSON)', 'Export Data (JSON)')}
+                  </div>
                   <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    تحميل نسخة من السجلات الظاهرة لك ({visaCount})
+                    {t(
+                      `تحميل نسخة من السجلات الظاهرة لك (${visaCount})`,
+                      `Download a copy of visible records (${visaCount})`
+                    )}
                   </div>
                 </div>
               </button>
@@ -1058,15 +1169,17 @@ export function SettingsModal({
                     type="button"
                     disabled={importingData}
                     onClick={() => jsonInputRef.current?.click()}
-                    className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-right transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-55 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-800"
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-start transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-55 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:bg-slate-800"
                   >
                     <Upload className="h-5 w-5 shrink-0 text-slate-700 dark:text-slate-200" />
                     <div>
                       <div className="text-sm font-bold text-slate-900 dark:text-white">
-                        {importingData ? 'جاري الاستيراد للسحابة...' : 'استيراد ملف JSON للسحابة'}
+                        {importingData
+                          ? t('جاري الاستيراد للسحابة...', 'Importing to cloud...')
+                          : t('استيراد ملف JSON للسحابة', 'Import JSON to Cloud')}
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        توزيع الأسعار تلقائياً حسب الصلاحية
+                        {t('توزيع الأسعار تلقائياً حسب الصلاحية', 'Auto-separate prices by role')}
                       </div>
                     </div>
                   </button>
@@ -1077,14 +1190,26 @@ export function SettingsModal({
             {isAdmin ? (
               <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
                 <div className="mb-2 text-sm font-bold text-slate-900 dark:text-white">
-                  نقل بياناتك من ملف Safir_Visa_AI.html القديم
+                  {t('نقل بياناتك من ملف Safir_Visa_AI.html القديم', 'Import Data from Legacy Safir_Visa_AI.html')}
                 </div>
                 <ol className="mb-3 list-inside list-decimal space-y-1.5 text-xs leading-6 text-slate-600 dark:text-slate-300">
-                  <li>افتح ملف الـ HTML القديم في المتصفح (Chrome أو Edge).</li>
-                  <li>اضغط <span className="font-mono font-semibold" dir="ltr">F12</span> ثم افتح تبويب <span className="font-mono font-semibold" dir="ltr">Console</span>.</li>
-                  <li>إذا منعك من اللصق، اكتب <span className="font-mono font-semibold" dir="ltr">allow pasting</span> واضغط Enter.</li>
-                  <li>انسخ الأمر التالي والصقه هناك ثم اضغط Enter — راح ينزل ملف <span className="font-mono" dir="ltr">safir-visa-old-data.json</span>.</li>
-                  <li>ارجع هنا واضغط «استيراد ملف JSON للسحابة» واختر الملف.</li>
+                  {isEn ? (
+                    <>
+                      <li>Open the old HTML file in your browser (Chrome or Edge).</li>
+                      <li>Press <span className="font-mono font-semibold" dir="ltr">F12</span> and open the <span className="font-mono font-semibold" dir="ltr">Console</span> tab.</li>
+                      <li>If pasting is blocked, type <span className="font-mono font-semibold" dir="ltr">allow pasting</span> and press Enter.</li>
+                      <li>Copy and paste the command below, then press Enter — <span className="font-mono" dir="ltr">safir-visa-old-data.json</span> will download.</li>
+                      <li>Come back here, click "Import JSON to Cloud", and select that file.</li>
+                    </>
+                  ) : (
+                    <>
+                      <li>افتح ملف الـ HTML القديم في المتصفح (Chrome أو Edge).</li>
+                      <li>اضغط <span className="font-mono font-semibold" dir="ltr">F12</span> ثم افتح تبويب <span className="font-mono font-semibold" dir="ltr">Console</span>.</li>
+                      <li>إذا منعك من اللصق، اكتب <span className="font-mono font-semibold" dir="ltr">allow pasting</span> واضغط Enter.</li>
+                      <li>انسخ الأمر التالي والصقه هناك ثم اضغط Enter — راح ينزل ملف <span className="font-mono" dir="ltr">safir-visa-old-data.json</span>.</li>
+                      <li>ارجع هنا واضغط «استيراد ملف JSON للسحابة» واختر الملف.</li>
+                    </>
+                  )}
                 </ol>
                 <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900">
                   <code
@@ -1099,7 +1224,7 @@ export function SettingsModal({
                     className="inline-flex cursor-pointer items-center justify-center gap-1.5 self-end rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     {copiedCmd ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedCmd ? 'تم النسخ' : 'نسخ الأمر'}
+                    {copiedCmd ? t('تم النسخ', 'Copied') : t('نسخ الأمر', 'Copy Command')}
                   </button>
                 </div>
               </div>

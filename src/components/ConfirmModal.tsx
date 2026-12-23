@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { useLanguage } from '../lib/i18n';
 
 interface ConfirmModalProps {
   open: boolean;
@@ -16,13 +17,14 @@ export function ConfirmModal({
   open,
   title,
   message,
-  confirmLabel = 'تأكيد',
-  cancelLabel = 'إلغاء',
+  confirmLabel,
+  cancelLabel,
   destructive = false,
   busy = false,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
+  const { t } = useLanguage();
   if (!open) return null;
 
   return (
@@ -44,7 +46,7 @@ export function ConfirmModal({
             type="button"
             onClick={onCancel}
             disabled={busy}
-            aria-label="إغلاق"
+            aria-label={t('إغلاق', 'Close')}
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
@@ -58,7 +60,7 @@ export function ConfirmModal({
             disabled={busy}
             className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            {cancelLabel}
+            {cancelLabel ?? t('إلغاء', 'Cancel')}
           </button>
           <button
             type="button"
@@ -70,7 +72,7 @@ export function ConfirmModal({
                 : 'brand-primary-bg hover:opacity-90'
             }`}
           >
-            {busy ? 'جاري التنفيذ...' : confirmLabel}
+            {busy ? t('جاري التنفيذ...', 'Processing...') : confirmLabel ?? t('تأكيد', 'Confirm')}
           </button>
         </div>
       </div>

@@ -31,6 +31,7 @@ import {
   type EffectiveRole,
   type GroupRecord,
 } from '../lib/constants';
+import { useLanguage } from '../lib/i18n';
 
 interface GroupsSectionProps {
   groups: GroupRecord[];
@@ -65,6 +66,7 @@ export function GroupsSection({
   onSignIn,
   onNotify,
 }: GroupsSectionProps) {
+  const { lang, t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const accentTextColor = getContrastingTextColor(branding.accentColor);
@@ -81,7 +83,7 @@ export function GroupsSection({
   }, [groups, searchQuery]);
 
   const fmt = (raw: string, fallback = '—') =>
-    formatPriceForDisplay(raw, currencyMode, companyInfo.exchangeRate, fallback);
+    formatPriceForDisplay(raw, currencyMode, companyInfo.exchangeRate, fallback, lang);
 
   const handleCopy = async (
     group: GroupRecord,
@@ -91,20 +93,21 @@ export function GroupsSection({
     const text = formatGroupTextForAudience(group, audience, {
       currency: currencyMode,
       exchangeRate: companyInfo.exchangeRate,
+      lang,
     });
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(`${group.id}_${suffix}`);
       onNotify(
         audience === 'company'
-          ? 'تم نسخ تفاصيل الكروب (تسديد ومبيع وسعر السنكل).'
+          ? t('تم نسخ تفاصيل الكروب (تسديد ومبيع وسعر السنكل).', 'Copied group details (Settlement, Selling, Single Price).')
           : audience === 'traveler'
-          ? 'تم نسخ تفاصيل الكروب للمسافر.'
-          : 'تم نسخ تفاصيل الكروب بنجاح.'
+          ? t('تم نسخ تفاصيل الكروب للمسافر.', 'Copied traveler group details.')
+          : t('تم نسخ تفاصيل الكروب بنجاح.', 'Group details copied.')
       );
       window.setTimeout(() => setCopiedKey(null), 1800);
     } catch {
-      onNotify('تعذّر النسخ التلقائي.', 'error');
+      onNotify(t('تعذّر النسخ التلقائي.', 'Could not copy automatically.'), 'error');
     }
   };
 
@@ -113,14 +116,17 @@ export function GroupsSection({
       {/* Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute top-1/2 start-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ابحث عن كروب أو وجهة أو اسم فندق... مثال: اسطنبول، طرابزون، أربيل"
-            aria-label="البحث عن كروب سياحي"
-            className="w-full rounded-xl border border-slate-200 bg-white py-3 pr-10 pl-4 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#5479ac] focus:ring-2 focus:ring-[#082653]/10 dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:ring-sky-400/15"
+            placeholder={t(
+              'ابحث عن كروب أو وجهة أو اسم فندق... مثال: اسطنبول، طرابزون، أربيل',
+              'Search group, destination, or hotel... e.g. Istanbul, Trabzon'
+            )}
+            aria-label={t('البحث عن كروب سياحي', 'Search tour groups')}
+            className="w-full rounded-xl border border-slate-200 bg-white py-3 ps-10 pe-4 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#5479ac] focus:ring-2 focus:ring-[#082653]/10 dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:ring-sky-400/15"
           />
         </div>
 
@@ -133,7 +139,7 @@ export function GroupsSection({
               style={{ backgroundColor: branding.accentColor, color: accentTextColor }}
             >
               <Plus className="h-4 w-4 shrink-0" />
-              <span>إضافة كروب</span>
+              <span>{t('إضافة كروب', 'Add Group')}</span>
             </button>
           ) : !hasUser ? (
             <button
@@ -143,7 +149,7 @@ export function GroupsSection({
               style={{ backgroundColor: branding.accentColor, color: accentTextColor }}
             >
               <LogIn className="h-4 w-4 shrink-0" />
-              <span>سجّل لعرض الأسعار</span>
+              <span>{t('سجّل لعرض الأسعار', 'Sign in for prices')}</span>
             </button>
           ) : null}
         </div>
@@ -153,7 +159,9 @@ export function GroupsSection({
       <div className="flex flex-col items-start gap-2 text-xs text-slate-500 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:text-slate-400">
         <div className="flex flex-wrap items-center gap-2">
           <span className="tabular-nums font-medium">
-            {loading ? 'جاري تحميل الكروبات...' : `${filteredGroups.length} كروب معروض`}
+            {loading
+              ? t('جاري تحميل الكروبات...', 'Loading groups...')
+              : t(`${filteredGroups.length} كروب معروض`, `${filteredGroups.length} groups shown`)}
           </span>
           {searchQuery.trim() && !loading ? (
             <>
@@ -163,7 +171,7 @@ export function GroupsSection({
                 onClick={() => setSearchQuery('')}
                 className="cursor-pointer font-semibold text-slate-700 underline-offset-4 hover:underline dark:text-slate-200"
               >
-                مسح البحث
+                {t('مسح البحث', 'Clear search')}
               </button>
             </>
           ) : null}
@@ -171,7 +179,7 @@ export function GroupsSection({
 
         {companyInfo.exchangeRate > 0 ? (
           <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-[#101c30]">
-            <ArrowLeftRight className="mr-1.5 h-3.5 w-3.5 text-slate-400" />
+            <ArrowLeftRight className="ms-1.5 h-3.5 w-3.5 text-slate-400" />
             <button
               type="button"
               onClick={() => onChangeCurrency('USD')}
@@ -181,7 +189,7 @@ export function GroupsSection({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
-              دولار ($)
+              {t('دولار ($)', 'USD ($)')}
             </button>
             <button
               type="button"
@@ -192,10 +200,10 @@ export function GroupsSection({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
               }`}
             >
-              عراقي (د.ع)
+              {t('عراقي (د.ع)', 'IQD')}
             </button>
             <span className="tabular-nums hidden px-2 text-[11px] text-slate-400 sm:inline dark:text-slate-500">
-              100$ = {formatIqdNumber(companyInfo.exchangeRate * 100)}
+              $100 = {formatIqdNumber(companyInfo.exchangeRate * 100)}
             </span>
           </div>
         ) : null}
@@ -218,8 +226,8 @@ export function GroupsSection({
           </div>
           <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
             {searchQuery.trim()
-              ? 'لا توجد كروبات مطابقة لبحثك.'
-              : 'لا توجد كروبات سياحية مضافة حالياً.'}
+              ? t('لا توجد كروبات مطابقة لبحثك.', 'No tour groups match your search.')
+              : t('لا توجد كروبات سياحية مضافة حالياً.', 'No tour groups added yet.')}
           </p>
           {isAdmin && !searchQuery.trim() ? (
             <button
@@ -228,7 +236,7 @@ export function GroupsSection({
               className="brand-primary-bg mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-bold text-white transition hover:opacity-90"
             >
               <Plus className="h-4 w-4" />
-              <span>إضافة أول كروب سياحي</span>
+              <span>{t('إضافة أول كروب سياحي', 'Add first tour group')}</span>
             </button>
           ) : null}
         </div>
@@ -278,7 +286,7 @@ export function GroupsSection({
                       <div className="grid grid-cols-3 gap-2">
                         <div>
                           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            تسديد
+                            {t('تسديد', 'Settlement')}
                           </div>
                           <div className="tabular-nums mt-0.5 text-sm font-extrabold text-[#082653] sm:text-base dark:text-white">
                             {fmt(group.settlement).primary}
@@ -292,7 +300,7 @@ export function GroupsSection({
 
                         <div>
                           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            مبيع
+                            {t('مبيع', 'Selling')}
                           </div>
                           <div className="tabular-nums mt-0.5 text-sm font-extrabold text-blue-800 sm:text-base dark:text-sky-300">
                             {fmt(group.selling).primary}
@@ -306,7 +314,7 @@ export function GroupsSection({
 
                         <div>
                           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            سعر السنكل
+                            {t('سعر السنكل', 'Single Price')}
                           </div>
                           <div className="tabular-nums mt-0.5 text-sm font-extrabold text-amber-800 sm:text-base dark:text-amber-300">
                             {fmt(group.single).primary}
@@ -323,7 +331,7 @@ export function GroupsSection({
                         <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200/70 pt-2 text-[11px] text-slate-600 dark:border-slate-700/70 dark:text-slate-300">
                           {group.traveler ? (
                             <span className="tabular-nums">
-                              سعر المسافر:{' '}
+                              {t('سعر المسافر:', 'Traveler:')}{' '}
                               <strong className="text-emerald-700 dark:text-emerald-400">
                                 {fmt(group.traveler).primary}
                               </strong>
@@ -331,23 +339,25 @@ export function GroupsSection({
                           ) : null}
                           {group.travelerSingle ? (
                             <span className="tabular-nums">
-                              سنكل المسافر: <strong>{fmt(group.travelerSingle).primary}</strong>
+                              {t('سنكل المسافر:', 'Traveler Single:')}{' '}
+                              <strong>{fmt(group.travelerSingle).primary}</strong>
                             </span>
                           ) : null}
                           {group.adminCost ? (
                             <span className="tabular-nums">
-                              تكلفة خاصة: <strong>{fmt(group.adminCost).primary}</strong>
+                              {t('تكلفة خاصة:', 'Private Cost:')}{' '}
+                              <strong>{fmt(group.adminCost).primary}</strong>
                             </span>
                           ) : null}
                         </div>
                       ) : null}
                     </div>
                   ) : effectiveRole === 'company' ? (
-                    // Deliberately labeled تسديد / مبيع / سعر السنكل without mentioning "للشركات"
+                    // Deliberately labeled تسديد / مبيع / سعر السنكل (Settlement / Selling / Single Price) without mentioning "for companies"
                     <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/50">
                       <div>
                         <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                          تسديد
+                          {t('تسديد', 'Settlement')}
                         </div>
                         <div className="tabular-nums mt-0.5 text-sm font-extrabold text-[#082653] sm:text-base dark:text-white">
                           {fmt(group.settlement).primary}
@@ -360,7 +370,7 @@ export function GroupsSection({
                       </div>
                       <div>
                         <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                          مبيع
+                          {t('مبيع', 'Selling')}
                         </div>
                         <div className="tabular-nums mt-0.5 text-sm font-extrabold text-blue-800 sm:text-base dark:text-sky-300">
                           {fmt(group.selling).primary}
@@ -373,7 +383,7 @@ export function GroupsSection({
                       </div>
                       <div>
                         <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                          سعر السنكل
+                          {t('سعر السنكل', 'Single Price')}
                         </div>
                         <div className="tabular-nums mt-0.5 text-sm font-extrabold text-amber-800 sm:text-base dark:text-amber-300">
                           {fmt(group.single).primary}
@@ -389,10 +399,10 @@ export function GroupsSection({
                     <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/50">
                       <div>
                         <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                          السعر
+                          {t('السعر', 'Price')}
                         </div>
                         <div className="tabular-nums mt-0.5 text-lg font-extrabold text-emerald-700 dark:text-emerald-300">
-                          {fmt(group.traveler, 'يُحدد عند الطلب').primary}
+                          {fmt(group.traveler, t('يُحدد عند الطلب', 'Upon request')).primary}
                         </div>
                         {fmt(group.traveler).secondary ? (
                           <div className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
@@ -403,7 +413,7 @@ export function GroupsSection({
                       {group.travelerSingle ? (
                         <div>
                           <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            سعر السنكل
+                            {t('سعر السنكل', 'Single Price')}
                           </div>
                           <div className="tabular-nums mt-0.5 text-lg font-extrabold text-[#082653] dark:text-white">
                             {fmt(group.travelerSingle).primary}
@@ -422,8 +432,8 @@ export function GroupsSection({
                         <Lock className="h-3.5 w-3.5 shrink-0" />
                         <span>
                           {effectiveRole === 'blocked'
-                            ? 'تم إيقاف عرض الأسعار لهذا الحساب.'
-                            : 'الأسعار تظهر بعد تسجيل الدخول.'}
+                            ? t('تم إيقاف عرض الأسعار لهذا الحساب.', 'Pricing access is disabled for this account.')
+                            : t('الأسعار تظهر بعد تسجيل الدخول.', 'Sign in to view prices.')}
                         </span>
                       </span>
                       {!hasUser ? (
@@ -432,7 +442,7 @@ export function GroupsSection({
                           onClick={onSignIn}
                           className="brand-primary-bg cursor-pointer rounded-lg px-3 py-1 text-[11px] font-semibold text-white"
                         >
-                          دخول
+                          {t('دخول', 'Sign in')}
                         </button>
                       ) : null}
                     </div>
@@ -446,7 +456,7 @@ export function GroupsSection({
                           href={hotelSearchUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          title="اضغط للبحث عن الفندق في Google"
+                          title={t('اضغط للبحث عن الفندق في Google', 'Click to search this hotel on Google')}
                           className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs font-bold text-[#082653] transition hover:bg-blue-100 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-950/70"
                         >
                           <Hotel className="h-4 w-4 shrink-0" />
@@ -463,7 +473,7 @@ export function GroupsSection({
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                         >
                           <MapPin className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          <span>موقع الفندق</span>
+                          <span>{t('موقع الفندق', 'Hotel Location')}</span>
                           <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
                         </a>
                       ) : null}
@@ -475,7 +485,7 @@ export function GroupsSection({
                     <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
                       <div className="mb-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-[#082653] dark:text-sky-300">
                         <Sparkles className="h-3.5 w-3.5" />
-                        <span>جولات إضافية</span>
+                        <span>{t('جولات إضافية', 'Extra Tours')}</span>
                       </div>
                       <ul className="space-y-1 text-xs leading-6 text-slate-700 sm:text-sm dark:text-slate-200">
                         {extraTourLines.map((line, i) => (
@@ -512,7 +522,7 @@ export function GroupsSection({
                         ) : (
                           <Building2 className="h-3.5 w-3.5" />
                         )}
-                        <span>نسخ (تسديد ومبيع)</span>
+                        <span>{t('نسخ (تسديد ومبيع)', 'Copy (Settlement/Selling)')}</span>
                       </button>
 
                       <button
@@ -526,14 +536,14 @@ export function GroupsSection({
                         ) : (
                           <UserCheck className="h-3.5 w-3.5" />
                         )}
-                        <span>نسخ للمسافر</span>
+                        <span>{t('نسخ للمسافر', 'Copy Traveler')}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleCopy(group, 'admin', 'adm')}
                         className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                        title="نسخ كل البيانات مع التكلفة الخاصة"
+                        title={t('نسخ كل البيانات مع التكلفة الخاصة', 'Copy all details including private cost')}
                       >
                         {copiedKey === `${group.id}_adm` ? (
                           <Check className="h-3.5 w-3.5" />
@@ -548,7 +558,7 @@ export function GroupsSection({
                         className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
-                        <span>تعديل</span>
+                        <span>{t('تعديل', 'Edit')}</span>
                       </button>
 
                       <button
@@ -557,7 +567,7 @@ export function GroupsSection({
                         className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-800 dark:text-red-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        <span>حذف</span>
+                        <span>{t('حذف', 'Delete')}</span>
                       </button>
                     </>
                   ) : (
@@ -581,7 +591,11 @@ export function GroupsSection({
                       ) : (
                         <Copy className="h-4 w-4" />
                       )}
-                      <span>{copiedKey === `${group.id}_self` ? 'تم النسخ' : 'نسخ تفاصيل الكروب'}</span>
+                      <span>
+                        {copiedKey === `${group.id}_self`
+                          ? t('تم النسخ', 'Copied')
+                          : t('نسخ تفاصيل الكروب', 'Copy Group Details')}
+                      </span>
                     </button>
                   )}
                 </div>

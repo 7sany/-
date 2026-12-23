@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { WifiOff } from 'lucide-react';
+import { useLanguage } from '../lib/i18n';
 
 export function OfflineIndicator() {
+  const { t } = useLanguage();
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -25,10 +27,10 @@ export function OfflineIndicator() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg"
+      className="fixed bottom-4 start-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg"
     >
       <WifiOff className="h-4 w-4 shrink-0" />
-      <span>لا يوجد اتصال بالإنترنت — يتم عرض البيانات المحفوظة مؤقتاً</span>
+      <span>{t('لا يوجد اتصال بالإنترنت — يتم عرض البيانات المحفوظة مؤقتاً', 'No internet connection — showing cached data')}</span>
     </div>
   );
 }

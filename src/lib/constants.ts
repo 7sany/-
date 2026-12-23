@@ -340,43 +340,48 @@ export function sanitizeDocId(raw: unknown): string {
 export function formatVisaTextForAudience(
   v: VisaRecord,
   audience: 'admin' | 'company' | 'traveler' | 'public',
-  options?: { currency?: CurrencyMode; exchangeRate?: number }
+  options?: { currency?: CurrencyMode; exchangeRate?: number; lang?: 'ar' | 'en' }
 ): string {
   const currency = options?.currency ?? 'USD';
   const rate = options?.exchangeRate ?? 0;
+  const en = options?.lang === 'en';
   const formatPriceLine = (raw: string, fallback = '—') => {
     if (!raw) return fallback;
     if (rate > 0) {
       const amount = parseUsdAmount(raw);
       if (amount !== null) {
-        const iqd = formatIqdFromUsd(amount, rate);
+        const iqd = formatIqdFromUsd(amount, rate, en ? 'en' : 'ar');
         return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
       }
     }
     return raw;
   };
 
-  const lines = [v.name, `الدولة: ${v.country || '—'}`];
+  const lines = [v.name, `${en ? 'Country' : 'الدولة'}: ${v.country || '—'}`];
 
   if (audience === 'admin') {
-    lines.push(`سعر التسديد: ${formatPriceLine(v.settlement)}`);
-    lines.push(`سعر الشركات: ${formatPriceLine(v.companies)}`);
-    lines.push(`سعر المسافر: ${formatPriceLine(v.traveler)}`);
+    lines.push(`${en ? 'Settlement' : 'سعر التسديد'}: ${formatPriceLine(v.settlement)}`);
+    lines.push(`${en ? 'Company Price' : 'سعر الشركات'}: ${formatPriceLine(v.companies)}`);
+    lines.push(`${en ? 'Traveler Price' : 'سعر المسافر'}: ${formatPriceLine(v.traveler)}`);
   } else if (audience === 'company') {
-    lines.push(`سعر الشركات: ${formatPriceLine(v.companies, 'يُحدد عند الطلب')}`);
+    lines.push(
+      `${en ? 'Company Price' : 'سعر الشركات'}: ${formatPriceLine(v.companies, en ? 'Upon request' : 'يُحدد عند الطلب')}`
+    );
   } else if (audience === 'traveler') {
-    lines.push(`السعر: ${formatPriceLine(v.traveler, 'يُحدد عند الطلب')}`);
+    lines.push(
+      `${en ? 'Price' : 'السعر'}: ${formatPriceLine(v.traveler, en ? 'Upon request' : 'يُحدد عند الطلب')}`
+    );
   }
 
-  lines.push(`المتطلبات:\n${v.requirements || '—'}`);
-  lines.push(`مدة الإصدار: ${v.processing || '—'}`);
-  lines.push(`صلاحية الفيزا: ${v.validity || '—'}`);
-  lines.push(`مدة الإقامة: ${v.stay || '—'}`);
+  lines.push(`${en ? 'Requirements' : 'المتطلبات'}:\n${v.requirements || '—'}`);
+  lines.push(`${en ? 'Processing Time' : 'مدة الإصدار'}: ${v.processing || '—'}`);
+  lines.push(`${en ? 'Validity' : 'صلاحية الفيزا'}: ${v.validity || '—'}`);
+  lines.push(`${en ? 'Duration of Stay' : 'مدة الإقامة'}: ${v.stay || '—'}`);
   if (v.approval && v.approval !== 'غير متوفرة') {
-    lines.push(`نسبة الموافقة / الإصدار: ${v.approval}`);
+    lines.push(`${en ? 'Approval Rate' : 'نسبة الموافقة / الإصدار'}: ${v.approval}`);
   }
   if (v.notes) {
-    lines.push(`ملاحظات: ${v.notes}`);
+    lines.push(`${en ? 'Notes' : 'ملاحظات'}: ${v.notes}`);
   }
   return lines.join('\n');
 }
@@ -477,7 +482,10 @@ export function saveStoredTheme(mode: ThemeMode) {
 }
 
 export function applyThemeToDocument(mode: ThemeMode) {
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const prefersDark =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false;
   const isDark = mode === 'dark' || (mode === 'system' && prefersDark);
   document.documentElement.classList.toggle('dark', isDark);
 }
@@ -543,23 +551,28 @@ export function formatIqdNumber(amount: number): string {
   return Math.round(amount).toLocaleString('en-US');
 }
 
-export function formatIqdFromUsd(amountUsd: number, ratePerUsd: number): string {
+export function formatIqdFromUsd(
+  amountUsd: number,
+  ratePerUsd: number,
+  lang: 'ar' | 'en' = 'ar'
+): string {
   if (!Number.isFinite(ratePerUsd) || ratePerUsd <= 0) return '';
-  return `${formatIqdNumber(amountUsd * ratePerUsd)} د.ع`;
+  return `${formatIqdNumber(amountUsd * ratePerUsd)} ${lang === 'en' ? 'IQD' : 'د.ع'}`;
 }
 
 export function formatPriceForDisplay(
   raw: string,
   currency: CurrencyMode,
   exchangeRate: number,
-  fallback = '—'
+  fallback = '—',
+  lang: 'ar' | 'en' = 'ar'
 ): { primary: string; secondary: string | null } {
   const trimmed = raw.trim();
   if (!trimmed) return { primary: fallback, secondary: null };
   if (exchangeRate > 0) {
     const amount = parseUsdAmount(trimmed);
     if (amount !== null) {
-      const iqd = formatIqdFromUsd(amount, exchangeRate);
+      const iqd = formatIqdFromUsd(amount, exchangeRate, lang);
       if (currency === 'IQD') {
         return { primary: iqd, secondary: trimmed };
       }
@@ -756,16 +769,17 @@ export function buildGoogleSearchHotelUrl(hotelName: string, destination = ''): 
 export function formatGroupTextForAudience(
   g: GroupRecord,
   audience: 'admin' | 'company' | 'traveler' | 'public',
-  options?: { currency?: CurrencyMode; exchangeRate?: number }
+  options?: { currency?: CurrencyMode; exchangeRate?: number; lang?: 'ar' | 'en' }
 ): string {
   const currency = options?.currency ?? 'USD';
   const rate = options?.exchangeRate ?? 0;
+  const en = options?.lang === 'en';
   const fmt = (raw: string, fallback = '—') => {
     if (!raw) return fallback;
     if (rate > 0) {
       const amount = parseUsdAmount(raw);
       if (amount !== null) {
-        const iqd = formatIqdFromUsd(amount, rate);
+        const iqd = formatIqdFromUsd(amount, rate, en ? 'en' : 'ar');
         return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
       }
     }
@@ -773,38 +787,40 @@ export function formatGroupTextForAudience(
   };
 
   const lines = [g.title];
-  if (g.destination) lines.push(`الوجهة: ${g.destination}`);
-  if (g.days) lines.push(`عدد الأيام: ${g.days}`);
+  if (g.destination) lines.push(`${en ? 'Destination' : 'الوجهة'}: ${g.destination}`);
+  if (g.days) lines.push(`${en ? 'Duration' : 'عدد الأيام'}: ${g.days}`);
 
   if (audience === 'admin') {
-    if (g.adminCost) lines.push(`التكلفة الخاصة: ${fmt(g.adminCost)}`);
-    if (g.settlement) lines.push(`تسديد: ${fmt(g.settlement)}`);
-    if (g.selling) lines.push(`مبيع: ${fmt(g.selling)}`);
-    if (g.single) lines.push(`سعر السنكل: ${fmt(g.single)}`);
-    if (g.traveler) lines.push(`سعر المسافر: ${fmt(g.traveler)}`);
-    if (g.travelerSingle) lines.push(`سنكل المسافر: ${fmt(g.travelerSingle)}`);
+    if (g.adminCost) lines.push(`${en ? 'Private Cost' : 'التكلفة الخاصة'}: ${fmt(g.adminCost)}`);
+    if (g.settlement) lines.push(`${en ? 'Settlement' : 'تسديد'}: ${fmt(g.settlement)}`);
+    if (g.selling) lines.push(`${en ? 'Selling' : 'مبيع'}: ${fmt(g.selling)}`);
+    if (g.single) lines.push(`${en ? 'Single Price' : 'سعر السنكل'}: ${fmt(g.single)}`);
+    if (g.traveler) lines.push(`${en ? 'Traveler Price' : 'سعر المسافر'}: ${fmt(g.traveler)}`);
+    if (g.travelerSingle) lines.push(`${en ? 'Traveler Single' : 'سنكل المسافر'}: ${fmt(g.travelerSingle)}`);
   } else if (audience === 'company') {
-    // Deliberately labeled تسديد / مبيع / سعر السنكل without the word "للشركات"
-    if (g.settlement) lines.push(`تسديد: ${fmt(g.settlement)}`);
-    if (g.selling) lines.push(`مبيع: ${fmt(g.selling)}`);
-    if (g.single) lines.push(`سعر السنكل: ${fmt(g.single)}`);
+    // Deliberately labeled تسديد / مبيع / سعر السنكل (Settlement / Selling / Single Price) without the word "for companies"
+    if (g.settlement) lines.push(`${en ? 'Settlement' : 'تسديد'}: ${fmt(g.settlement)}`);
+    if (g.selling) lines.push(`${en ? 'Selling' : 'مبيع'}: ${fmt(g.selling)}`);
+    if (g.single) lines.push(`${en ? 'Single Price' : 'سعر السنكل'}: ${fmt(g.single)}`);
   } else if (audience === 'traveler') {
-    if (g.traveler) lines.push(`السعر: ${fmt(g.traveler)}`);
-    if (g.travelerSingle) lines.push(`سعر السنكل: ${fmt(g.travelerSingle)}`);
+    if (g.traveler) lines.push(`${en ? 'Price' : 'السعر'}: ${fmt(g.traveler)}`);
+    if (g.travelerSingle) lines.push(`${en ? 'Single Price' : 'سعر السنكل'}: ${fmt(g.travelerSingle)}`);
   }
 
   if (g.hotelName) {
-    lines.push(`الفندق: ${g.hotelName}`);
-    lines.push(`بحث عن الفندق في Google: ${buildGoogleSearchHotelUrl(g.hotelName, g.destination)}`);
+    lines.push(`${en ? 'Hotel' : 'الفندق'}: ${g.hotelName}`);
+    lines.push(
+      `${en ? 'Search hotel on Google' : 'بحث عن الفندق في Google'}: ${buildGoogleSearchHotelUrl(g.hotelName, g.destination)}`
+    );
   }
   if (g.hotelLocationUrl) {
-    lines.push(`موقع الفندق: ${g.hotelLocationUrl}`);
+    lines.push(`${en ? 'Hotel Location' : 'موقع الفندق'}: ${g.hotelLocationUrl}`);
   }
   if (g.extraTours) {
-    lines.push(`جولات إضافية:\n${g.extraTours}`);
+    lines.push(`${en ? 'Extra Tours' : 'جولات إضافية'}:\n${g.extraTours}`);
   }
   if (g.notes) {
-    lines.push(`ملاحظات: ${g.notes}`);
+    lines.push(`${en ? 'Notes' : 'ملاحظات'}: ${g.notes}`);
   }
   return lines.join('\n');
 }

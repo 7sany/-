@@ -8,6 +8,7 @@ import {
   type GroupFields,
   type GroupRecord,
 } from '../lib/constants';
+import { useLanguage } from '../lib/i18n';
 
 interface GroupFormModalProps {
   open: boolean;
@@ -24,6 +25,7 @@ export function GroupFormModal({
   onClose,
   onSave,
 }: GroupFormModalProps) {
+  const { t } = useLanguage();
   const [form, setForm] = useState<GroupFields>(EMPTY_GROUP_FIELDS);
   const [error, setError] = useState('');
 
@@ -61,11 +63,16 @@ export function GroupFormModal({
     e.preventDefault();
     const cleaned = sanitizeGroupFields(form);
     if (!cleaned.title) {
-      setError('يرجى إدخال اسم الكروب أو الرحلة.');
+      setError(t('يرجى إدخال اسم الكروب أو الرحلة.', 'Please enter the tour group title.'));
       return;
     }
     if (form.hotelLocationUrl.trim() && !cleaned.hotelLocationUrl) {
-      setError('رابط موقع الفندق غير صالح. يرجى لصق رابط يبدأ بـ https://');
+      setError(
+        t(
+          'رابط موقع الفندق غير صالح. يرجى لصق رابط يبدأ بـ https://',
+          'Invalid hotel location link. Please paste a URL starting with https://'
+        )
+      );
       return;
     }
     setError('');
@@ -97,17 +104,22 @@ export function GroupFormModal({
               id="group-form-title"
               className="font-display text-lg font-bold text-[#082653] dark:text-white"
             >
-              {editingGroup ? 'تعديل بيانات الكروب' : 'إضافة كروب سياحي جديد'}
+              {editingGroup
+                ? t('تعديل بيانات الكروب', 'Edit Group Tour')
+                : t('إضافة كروب سياحي جديد', 'Add New Group Tour')}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              يتم فصل الأسعار تلقائياً بحيث تظهر بالشكل المناسب لكل حساب.
+              {t(
+                'يتم فصل الأسعار تلقائياً بحيث تظهر بالشكل المناسب لكل حساب.',
+                'Pricing is automatically separated for each account type.'
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={saving}
-            aria-label="إغلاق"
+            aria-label={t('إغلاق', 'Close')}
             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
             <X className="h-5 w-5" />
@@ -124,7 +136,7 @@ export function GroupFormModal({
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>
               <label htmlFor="group-title" className={labelClass}>
-                اسم الكروب / الرحلة *
+                {t('اسم الكروب / الرحلة *', 'Group / Tour Name *')}
               </label>
               <input
                 id="group-title"
@@ -132,49 +144,49 @@ export function GroupFormModal({
                 maxLength={FIELD_LIMITS.groupTitle}
                 value={form.title}
                 onChange={(e) => updateField('title', e.target.value)}
-                placeholder="مثال: كروب اسطنبول السياحي"
+                placeholder={t('مثال: كروب اسطنبول السياحي', 'e.g. Istanbul Tour Group')}
                 className={inputClass}
               />
             </div>
 
             <div>
               <label htmlFor="group-destination" className={labelClass}>
-                الوجهة / المدينة
+                {t('الوجهة / المدينة', 'Destination / City')}
               </label>
               <input
                 id="group-destination"
                 maxLength={FIELD_LIMITS.groupDestination}
                 value={form.destination}
                 onChange={(e) => updateField('destination', e.target.value)}
-                placeholder="مثال: تركيا - اسطنبول"
+                placeholder={t('مثال: تركيا - اسطنبول', 'e.g. Turkey - Istanbul')}
                 className={inputClass}
               />
             </div>
 
             <div>
               <label htmlFor="group-days" className={labelClass}>
-                عدد الأيام
+                {t('عدد الأيام', 'Number of Days')}
               </label>
               <input
                 id="group-days"
                 maxLength={FIELD_LIMITS.groupDays}
                 value={form.days}
                 onChange={(e) => updateField('days', e.target.value)}
-                placeholder="مثال: 7 أيام / 6 ليالي"
+                placeholder={t('مثال: 7 أيام / 6 ليالي', 'e.g. 7 Days / 6 Nights')}
                 className={inputClass}
               />
             </div>
 
             <div>
               <label htmlFor="group-hotel" className={labelClass}>
-                اسم الفندق (رابط بحث تلقائي في Google)
+                {t('اسم الفندق (رابط بحث تلقائي في Google)', 'Hotel Name (auto Google Search link)')}
               </label>
               <input
                 id="group-hotel"
                 maxLength={FIELD_LIMITS.groupHotelName}
                 value={form.hotelName}
                 onChange={(e) => updateField('hotelName', e.target.value)}
-                placeholder="مثال: Hilton Istanbul Bomonti"
+                placeholder="e.g. Hilton Istanbul Bomonti"
                 className={inputClass}
               />
               {hotelPreviewUrl ? (
@@ -185,7 +197,7 @@ export function GroupFormModal({
                   className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline dark:text-sky-400"
                 >
                   <Search className="h-3 w-3" />
-                  <span>تجربة البحث عن الفندق في Google</span>
+                  <span>{t('تجربة البحث عن الفندق في Google', 'Test Google Search for hotel')}</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
               ) : null}
@@ -195,7 +207,7 @@ export function GroupFormModal({
               <label htmlFor="group-hotel-location" className={labelClass}>
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5" />
-                  <span>موقع الفندق (رابط Google Maps — اختياري)</span>
+                  <span>{t('موقع الفندق (رابط Google Maps — اختياري)', 'Hotel Location (Google Maps link — optional)')}</span>
                 </span>
               </label>
               <input
@@ -213,50 +225,56 @@ export function GroupFormModal({
           {/* Pricing Block — Separated cleanly for Companies (تسديد / مبيع / سنكل) and Travelers */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4 dark:border-slate-700 dark:bg-slate-900/50">
             <h3 className="mb-1 text-xs font-bold text-[#082653] dark:text-sky-300">
-              الأسعار الخاصة بحسابات الشركات (تظهر لهم باسم: تسديد / مبيع / سعر السنكل)
+              {t(
+                'الأسعار الخاصة بحسابات الشركات (تظهر لهم باسم: تسديد / مبيع / سعر السنكل)',
+                'Partner Account Pricing (shown as: Settlement / Selling / Single Price)'
+              )}
             </h3>
             <p className="mb-3 text-[11px] text-slate-500 dark:text-slate-400">
-              بدون كتابة كلمة «للشركات» أمامهم — يرون فقط تسديد ومبيع وسعر السنكل.
+              {t(
+                'بدون كتابة كلمة «للشركات» أمامهم — يرون فقط تسديد ومبيع وسعر السنكل.',
+                'Shown cleanly without the words "for companies".'
+              )}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="group-settlement" className={labelClass}>
-                  تسديد
+                  {t('تسديد', 'Settlement')}
                 </label>
                 <input
                   id="group-settlement"
                   maxLength={FIELD_LIMITS.groupPrice}
                   value={form.settlement}
                   onChange={(e) => updateField('settlement', e.target.value)}
-                  placeholder="مثال: 650$"
+                  placeholder={t('مثال: 650$', 'e.g. 650$')}
                   className={`${inputClass} tabular-nums`}
                 />
               </div>
 
               <div>
                 <label htmlFor="group-selling" className={labelClass}>
-                  مبيع
+                  {t('مبيع', 'Selling')}
                 </label>
                 <input
                   id="group-selling"
                   maxLength={FIELD_LIMITS.groupPrice}
                   value={form.selling}
                   onChange={(e) => updateField('selling', e.target.value)}
-                  placeholder="مثال: 750$"
+                  placeholder={t('مثال: 750$', 'e.g. 750$')}
                   className={`${inputClass} tabular-nums`}
                 />
               </div>
 
               <div>
                 <label htmlFor="group-single" className={labelClass}>
-                  سعر السنكل
+                  {t('سعر السنكل', 'Single Price')}
                 </label>
                 <input
                   id="group-single"
                   maxLength={FIELD_LIMITS.groupPrice}
                   value={form.single}
                   onChange={(e) => updateField('single', e.target.value)}
-                  placeholder="مثال: 900$"
+                  placeholder={t('مثال: 900$', 'e.g. 900$')}
                   className={`${inputClass} tabular-nums`}
                 />
               </div>
@@ -264,47 +282,50 @@ export function GroupFormModal({
 
             <div className="mt-4 border-t border-slate-200/80 pt-3.5 dark:border-slate-700">
               <h4 className="mb-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                الأسعار الظاهرة للمسافرين + التكلفة الخاصة للإدارة
+                {t(
+                  'الأسعار الظاهرة للمسافرين + التكلفة الخاصة للإدارة',
+                  'Traveler Pricing + Private Admin Cost'
+                )}
               </h4>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label htmlFor="group-traveler" className={labelClass}>
-                    سعر المسافر
+                    {t('سعر المسافر', 'Traveler Price')}
                   </label>
                   <input
                     id="group-traveler"
                     maxLength={FIELD_LIMITS.groupPrice}
                     value={form.traveler}
                     onChange={(e) => updateField('traveler', e.target.value)}
-                    placeholder="مثال: 750$"
+                    placeholder={t('مثال: 750$', 'e.g. 750$')}
                     className={`${inputClass} tabular-nums`}
                   />
                 </div>
 
                 <div>
                   <label htmlFor="group-traveler-single" className={labelClass}>
-                    سنكل المسافر
+                    {t('سنكل المسافر', 'Traveler Single')}
                   </label>
                   <input
                     id="group-traveler-single"
                     maxLength={FIELD_LIMITS.groupPrice}
                     value={form.travelerSingle}
                     onChange={(e) => updateField('travelerSingle', e.target.value)}
-                    placeholder="مثال: 950$"
+                    placeholder={t('مثال: 950$', 'e.g. 950$')}
                     className={`${inputClass} tabular-nums`}
                   />
                 </div>
 
                 <div>
                   <label htmlFor="group-admin-cost" className={labelClass}>
-                    تكلفة خاصة (إدارة فقط)
+                    {t('تكلفة خاصة (إدارة فقط)', 'Private Cost (Admin only)')}
                   </label>
                   <input
                     id="group-admin-cost"
                     maxLength={FIELD_LIMITS.groupPrice}
                     value={form.adminCost}
                     onChange={(e) => updateField('adminCost', e.target.value)}
-                    placeholder="اختياري — مخفي تماماً"
+                    placeholder={t('اختياري — مخفي تماماً', 'Optional — completely hidden')}
                     className={`${inputClass} tabular-nums`}
                   />
                 </div>
@@ -314,7 +335,7 @@ export function GroupFormModal({
 
           <div>
             <label htmlFor="group-extra-tours" className={labelClass}>
-              جولات إضافية (اختياري)
+              {t('جولات إضافية (اختياري)', 'Extra Tours (optional)')}
             </label>
             <textarea
               id="group-extra-tours"
@@ -322,14 +343,17 @@ export function GroupFormModal({
               maxLength={FIELD_LIMITS.groupExtraTours}
               value={form.extraTours}
               onChange={(e) => updateField('extraTours', e.target.value)}
-              placeholder="اكتب كل جولة إضافية بسطر (مثلاً: جولة البوسفور مع عشاء — 45$)"
+              placeholder={t(
+                'اكتب كل جولة إضافية بسطر (مثلاً: جولة البوسفور مع عشاء — 45$)',
+                'One tour per line (e.g. Bosphorus dinner cruise — 45$)'
+              )}
               className={`${inputClass} resize-y leading-7`}
             />
           </div>
 
           <div>
             <label htmlFor="group-notes" className={labelClass}>
-              تفاصيل / ملاحظات إضافية
+              {t('تفاصيل / ملاحظات إضافية', 'Additional Details / Notes')}
             </label>
             <textarea
               id="group-notes"
@@ -337,7 +361,10 @@ export function GroupFormModal({
               maxLength={FIELD_LIMITS.groupNotes}
               value={form.notes}
               onChange={(e) => updateField('notes', e.target.value)}
-              placeholder="ما يشمله البرنامج، مواعيد الرحلة، أو شروط الحجز..."
+              placeholder={t(
+                'ما يشمله البرنامج، مواعيد الرحلة، أو شروط الحجز...',
+                'Package inclusions, travel dates, or booking terms...'
+              )}
               className={`${inputClass} resize-y leading-7`}
             />
           </div>
@@ -349,14 +376,18 @@ export function GroupFormModal({
               disabled={saving}
               className="flex-1 cursor-pointer rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:flex-initial dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              إلغاء
+              {t('إلغاء', 'Cancel')}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="brand-primary-bg flex-1 cursor-pointer rounded-xl px-6 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60 sm:flex-initial"
             >
-              {saving ? 'جاري الحفظ...' : editingGroup ? 'حفظ التعديلات' : 'حفظ الكروب'}
+              {saving
+                ? t('جاري الحفظ...', 'Saving...')
+                : editingGroup
+                ? t('حفظ التعديلات', 'Save Changes')
+                : t('حفظ الكروب', 'Save Group')}
             </button>
           </div>
         </form>

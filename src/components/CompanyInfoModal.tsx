@@ -21,6 +21,7 @@ import {
   type BrandingSettings,
   type CompanySettings,
 } from '../lib/constants';
+import { useLanguage } from '../lib/i18n';
 
 interface CompanyInfoModalProps {
   open: boolean;
@@ -39,6 +40,7 @@ export function CompanyInfoModal({
   onClose,
   onEditInSettings,
 }: CompanyInfoModalProps) {
+  const { lang, t } = useLanguage();
   const [selectedPhoneIdx, setSelectedPhoneIdx] = useState<number | null>(null);
   const [usdInput, setUsdInput] = useState('100');
 
@@ -53,6 +55,7 @@ export function CompanyInfoModal({
   const activeLogoSrc = branding.logoDataUrl || DEFAULT_LOGO_PATH;
   const accentTextColor = getContrastingTextColor(branding.accentColor);
   const hasRate = companyInfo.exchangeRate > 0;
+  const iqdUnit = lang === 'en' ? 'IQD' : 'د.ع';
 
   const parsedUsd = Number.parseFloat(normalizeArabicDigits(usdInput).replace(/,/g, ''));
   const convertedIqd =
@@ -76,7 +79,7 @@ export function CompanyInfoModal({
           <div className="flex min-w-0 items-center gap-3">
             <img
               src={activeLogoSrc}
-              alt={`شعار ${branding.brandTitle}`}
+              alt={`${branding.brandTitle} logo`}
               referrerPolicy="no-referrer"
               className="h-12 w-12 shrink-0 rounded-xl bg-[#082653] object-contain p-1"
             />
@@ -85,17 +88,19 @@ export function CompanyInfoModal({
                 id="company-info-modal-title"
                 className="font-display text-lg font-extrabold text-[#082653] dark:text-white"
               >
-                معلومات الشركة
+                {t('معلومات الشركة', 'Company Info')}
               </h2>
               <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                {branding.brandSubtitle || 'شركة سفير بغداد للسفر والسياحة'}
+                {lang === 'en'
+                  ? 'Safir Baghdad Travel & Tourism'
+                  : branding.brandSubtitle || 'شركة سفير بغداد للسفر والسياحة'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق"
+            aria-label={t('إغلاق', 'Close')}
             className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
           >
             <X className="h-5 w-5" />
@@ -107,13 +112,14 @@ export function CompanyInfoModal({
           <div>
             <div className="mb-2 flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
               <MapPin className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
-              <span>موقع الشركة</span>
+              <span>{t('موقع الشركة', 'Office Location')}</span>
             </div>
             {hasValidLocation ? (
               <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900/50">
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-900 dark:text-white">
-                    {companyInfo.locationLabel || 'موقع شركة سفير بغداد على الخريطة'}
+                    {companyInfo.locationLabel ||
+                      t('موقع شركة سفير بغداد على الخريطة', 'Safir Baghdad location on Google Maps')}
                   </div>
                   <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400" dir="ltr">
                     {companyInfo.locationUrl}
@@ -125,13 +131,13 @@ export function CompanyInfoModal({
                   rel="noopener noreferrer"
                   className="brand-primary-bg inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold text-white transition hover:opacity-90"
                 >
-                  <span>فتح الموقع</span>
+                  <span>{t('فتح الموقع', 'Open Map')}</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               </div>
             ) : (
               <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-3 text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/30 dark:text-slate-400">
-                لم يتم إضافة رابط موقع الشركة بعد.
+                {t('لم يتم إضافة رابط موقع الشركة بعد.', 'No company location link added yet.')}
               </div>
             )}
           </div>
@@ -141,18 +147,18 @@ export function CompanyInfoModal({
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                 <Phone className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
-                <span>أرقام الشركة والتواصل</span>
+                <span>{t('أرقام الشركة والتواصل', 'Contact Numbers')}</span>
               </div>
               {companyInfo.phones.length > 0 ? (
                 <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                  اضغط الرقم للاختيار: اتصال أو واتساب
+                  {t('اضغط الرقم للاختيار: اتصال أو واتساب', 'Tap a number to Call or WhatsApp')}
                 </span>
               ) : null}
             </div>
 
             {companyInfo.phones.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/30 dark:text-slate-400">
-                لم تتم إضافة أرقام التواصل بعد.
+                {t('لم تتم إضافة أرقام التواصل بعد.', 'No contact numbers added yet.')}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -170,11 +176,11 @@ export function CompanyInfoModal({
                       <button
                         type="button"
                         onClick={() => setSelectedPhoneIdx(selected ? null : idx)}
-                        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-right"
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-start"
                       >
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                            {item.label || `رقم التواصل ${idx + 1}`}
+                            {item.label || t(`رقم التواصل ${idx + 1}`, `Phone ${idx + 1}`)}
                           </div>
                           <div
                             dir="ltr"
@@ -190,7 +196,7 @@ export function CompanyInfoModal({
                             color: selected ? '#ffffff' : accentTextColor,
                           }}
                         >
-                          {selected ? 'اختر الطريقة' : 'تواصل'}
+                          {selected ? t('اختر الطريقة', 'Choose') : t('تواصل', 'Contact')}
                         </span>
                       </button>
 
@@ -201,7 +207,7 @@ export function CompanyInfoModal({
                             className="brand-primary-bg inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold text-white transition hover:opacity-90"
                           >
                             <PhoneCall className="h-4 w-4" />
-                            <span>اتصال هاتفي</span>
+                            <span>{t('اتصال هاتفي', 'Phone Call')}</span>
                           </a>
                           <a
                             href={formatWhatsAppHref(item.number)}
@@ -210,7 +216,7 @@ export function CompanyInfoModal({
                             className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-700"
                           >
                             <MessageCircle className="h-4 w-4" />
-                            <span>واتساب مباشر</span>
+                            <span>{t('واتساب مباشر', 'WhatsApp')}</span>
                           </a>
                         </div>
                       ) : null}
@@ -227,10 +233,10 @@ export function CompanyInfoModal({
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
                   <ArrowLeftRight className="h-4 w-4 text-[var(--brand-primary)] dark:text-sky-400" />
-                  <span>سعر صرف الدولار اليوم</span>
+                  <span>{t('سعر صرف الدولار اليوم', "Today's USD Exchange Rate")}</span>
                 </div>
                 <span className="tabular-nums text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                  100$ = {formatIqdNumber(companyInfo.exchangeRate * 100)} د.ع
+                  $100 = {formatIqdNumber(companyInfo.exchangeRate * 100)} {iqdUnit}
                 </span>
               </div>
 
@@ -242,7 +248,7 @@ export function CompanyInfoModal({
                     dir="ltr"
                     value={usdInput}
                     onChange={(e) => setUsdInput(e.target.value)}
-                    aria-label="المبلغ بالدولار"
+                    aria-label={t('المبلغ بالدولار', 'Amount in USD')}
                     className="tabular-nums w-full rounded-lg border border-slate-200 bg-white px-3 py-2 pl-9 text-sm font-bold text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
                   <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs font-bold text-slate-400">
@@ -251,13 +257,14 @@ export function CompanyInfoModal({
                 </div>
                 <span className="text-xs font-bold text-slate-400">=</span>
                 <div className="tabular-nums flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-center text-sm font-extrabold text-[#082653] dark:border-slate-700 dark:bg-slate-800 dark:text-emerald-300">
-                  {convertedIqd === '—' ? '—' : `${convertedIqd} د.ع`}
+                  {convertedIqd === '—' ? '—' : `${convertedIqd} ${iqdUnit}`}
                 </div>
               </div>
 
               {companyInfo.rateUpdatedDate ? (
                 <div className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  آخر تحديث لسعر الصرف: <span className="tabular-nums">{companyInfo.rateUpdatedDate}</span>
+                  {t('آخر تحديث لسعر الصرف:', 'Last updated:')}{' '}
+                  <span className="tabular-nums">{companyInfo.rateUpdatedDate}</span>
                 </div>
               ) : null}
             </div>
@@ -273,12 +280,12 @@ export function CompanyInfoModal({
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Settings className="h-3.5 w-3.5" />
-              <span>تعديل الأرقام والموقع وسعر الدولار</span>
+              <span>{t('تعديل الأرقام والموقع وسعر الدولار', 'Edit Phones, Location & Rate')}</span>
             </button>
           ) : (
             <div className="flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
               <Building2 className="h-3.5 w-3.5" />
-              <span>سفير بغداد للسفر والسياحة</span>
+              <span>{t('سفير بغداد للسفر والسياحة', 'Safir Baghdad Travel & Tourism')}</span>
             </div>
           )}
           <button
@@ -286,7 +293,7 @@ export function CompanyInfoModal({
             onClick={onClose}
             className="cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            إغلاق
+            {t('إغلاق', 'Close')}
           </button>
         </div>
       </div>

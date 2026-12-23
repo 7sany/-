@@ -102,6 +102,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ServiceSectionPlaceholder } from './components/ServiceSectionPlaceholder';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { VisaFormModal } from './components/VisaFormModal';
+import { getStoredLanguage, useLanguage } from './lib/i18n';
 
 interface ToastState {
   message: string;
@@ -135,6 +136,7 @@ interface GroupTravelerPriceEntry {
 }
 
 export default function App() {
+  const { lang, isEn, toggleLang, t } = useLanguage();
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -216,11 +218,15 @@ export default function App() {
     applyThemeToDocument(themeMode);
     saveStoredTheme(themeMode);
 
-    if (themeMode !== 'system') return;
+    if (themeMode !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const handler = () => applyThemeToDocument('system');
-    media.addEventListener('change', handler);
-    return () => media.removeEventListener('change', handler);
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', handler);
+      return () => media.removeEventListener('change', handler);
+    }
+    media.addListener(handler);
+    return () => media.removeListener(handler);
   }, [themeMode]);
 
   useEffect(() => {
@@ -240,9 +246,9 @@ export default function App() {
     root.style.setProperty('--brand-primary', primary);
     root.style.setProperty('--brand-primary-deep', darkenHex(primary, 0.65));
     root.style.setProperty('--brand-accent', accent);
-    document.title = `${branding.brandTitle || 'Safir Visa AI'} | سفير بغداد`;
+    document.title = `${branding.brandTitle || 'Safir Visa AI'} | ${lang === 'en' ? 'Safir Baghdad' : 'سفير بغداد'}`;
     setLogoLoadFailed(false);
-  }, [branding]);
+  }, [branding, lang]);
 
   // Observe Firebase Auth state & resolve admin privilege
   useEffect(() => {
@@ -299,8 +305,9 @@ export default function App() {
           setClientProfile(null);
           if (user.email && autoCreatedUidRef.current !== user.uid) {
             autoCreatedUidRef.current = user.uid;
+            const currentLang = getStoredLanguage();
             const fallbackName = String(
-              user.displayName || user.email.split('@')[0] || 'عميل جديد'
+              user.displayName || user.email.split('@')[0] || (currentLang === 'en' ? 'New Client' : 'عميل جديد')
             )
               .trim()
               .slice(0, FIELD_LIMITS.companyName);
@@ -317,7 +324,11 @@ export default function App() {
               updatedAt: serverTimestamp(),
             })
               .then(() => {
-                showToast('تم تسجيل دخولك تلقائياً — يمكنك الآن تصفح أسعار المسافرين.');
+                showToast(
+                  getStoredLanguage() === 'en'
+                    ? 'Signed in automatically — you can now browse traveler prices.'
+                    : 'تم تسجيل دخولك تلقائياً — يمكنك الآن تصفح أسعار المسافرين.'
+                );
               })
               .catch((err) => {
                 autoCreatedUidRef.current = null;
@@ -423,7 +434,7 @@ export default function App() {
       },
       (error) => {
         setLoadingVisas(false);
-        setLoadError(extractFriendlyErrorMessage(error));
+        setLoadError(extractFriendlyErrorMessage(error, getStoredLanguage()));
         try {
           handleFirestoreError(error, OperationType.LIST, visasPath);
         } catch {
@@ -1012,21 +1023,21 @@ export default function App() {
       const cred = await signInAdminWithGoogle();
       const email = cred.user.email?.toLowerCase() ?? '';
       if (email === ADMIN_EMAIL.toLowerCase()) {
-        showToast('أهلاً بك! تم تسجيل دخول الإدارة بنجاح.');
+        showToast(t('أهلاً بك! تم تسجيل دخول الإدارة بنجاح.', 'Welcome! Admin sign-in successful.'));
       } else {
-        showToast('تم تسجيل الدخول بنجاح.');
+        showToast(t('تم تسجيل الدخول بنجاح.', 'Signed in successfully.'));
       }
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
     }
   };
 
   const handleSignOut = async () => {
     try {
       await signOutAdmin();
-      showToast('تم تسجيل الخروج بنجاح.');
+      showToast(t('تم تسجيل الخروج بنجاح.', 'Signed out successfully.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
     }
   };
 
@@ -1036,7 +1047,10 @@ export default function App() {
   }) => {
     const current = auth.currentUser;
     if (!current || !current.emailVerified || !current.email) {
-      showToast('يرجى تسجيل الدخول بحساب Google موثّق أولاً.', 'error');
+      showToast(
+        t('يرجى تسجيل الدخول بحساب Google موثّق أولاً.', 'Please sign in with a verified Google account first.'),
+        'error'
+      );
       return;
     }
 
@@ -1049,7 +1063,7 @@ export default function App() {
           phone: payload.phone,
           updatedAt: serverTimestamp(),
         });
-        showToast('تم حفظ بياناتك بنجاح.');
+        showToast(t('تم حفظ بياناتك بنجاح.', 'Your details were saved.'));
       } else {
         await setDoc(docRef, {
           uid: current.uid,
@@ -1063,11 +1077,16 @@ export default function App() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        showToast('تم تفعيل حسابك تلقائياً كمسافر. يمكنك تصفح الأسعار الآن.');
+        showToast(
+          t(
+            'تم تفعيل حسابك تلقائياً كمسافر. يمكنك تصفح الأسعار الآن.',
+            'Your account is active as a Traveler. You can browse prices now.'
+          )
+        );
       }
       setEditingProfileModal(false);
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(
           error,
@@ -1093,15 +1112,24 @@ export default function App() {
       });
       const roleMsg =
         role === 'company'
-          ? 'تم اعتماد الحساب كشركة — يرى الآن أسعار الشركات وقسم العمولات.'
+          ? t(
+              'تم اعتماد الحساب كشركة — يرى الآن أسعار الشركات وقسم العمولات.',
+              'Account upgraded to Company — now sees partner prices and Commissions.'
+            )
           : role === 'traveler'
-          ? 'تم تحويل الحساب إلى مسافر — يرى أسعار المسافرين فقط بدون العمولات.'
+          ? t(
+              'تم تحويل الحساب إلى مسافر — يرى أسعار المسافرين فقط بدون العمولات.',
+              'Account set to Traveler — sees traveler prices only, no Commissions.'
+            )
           : role === 'blocked'
-          ? 'تم حظر الحساب وإخفاء جميع الأسعار والعمولات عنه.'
-          : 'تم تحديث حالة الحساب.';
+          ? t(
+              'تم حظر الحساب وإخفاء جميع الأسعار والعمولات عنه.',
+              'Account blocked — all prices and commissions hidden.'
+            )
+          : t('تم تحديث حالة الحساب.', 'Account status updated.');
       showToast(roleMsg);
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
       } catch {
@@ -1117,9 +1145,9 @@ export default function App() {
     setUpdatingClientUid(uid);
     try {
       await deleteDoc(doc(db, 'users', uid));
-      showToast('تم حذف سجل العميل.');
+      showToast(t('تم حذف سجل العميل.', 'Client record deleted.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
       } catch {
@@ -1145,7 +1173,7 @@ export default function App() {
   const handleSaveVisa = async (fields: VisaFields) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
-      showToast('صلاحية الإدارة مطلوبة لحفظ التعديلات.', 'error');
+      showToast(t('صلاحية الإدارة مطلوبة لحفظ التعديلات.', 'Admin permission is required to save changes.'), 'error');
       return;
     }
 
@@ -1194,13 +1222,13 @@ export default function App() {
       await batch.commit();
       showToast(
         editingVisa
-          ? 'تم تحديث الفيزا وفصل وحماية الأسعار للجميع.'
-          : 'تمت إضافة الفيزا وتوزيع الأسعار حسب الصلاحيات.'
+          ? t('تم تحديث الفيزا وفصل وحماية الأسعار للجميع.', 'Visa updated and prices separated securely.')
+          : t('تمت إضافة الفيزا وتوزيع الأسعار حسب الصلاحيات.', 'Visa added and prices separated by role.')
       );
       setSelectedId(visaId);
       setVisaModalOpen(false);
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(
           error,
@@ -1228,9 +1256,9 @@ export default function App() {
 
       if (selectedId === deleteTarget.id) setSelectedId(null);
       setDeleteTarget(null);
-      showToast('تم حذف سجل الفيزا بالكامل.');
+      showToast(t('تم حذف سجل الفيزا بالكامل.', 'Visa record deleted.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.DELETE, `visas/${deleteTarget.id}`);
       } catch {
@@ -1292,9 +1320,14 @@ export default function App() {
         });
       }
       await batch.commit();
-      showToast(`تم فصل وحماية أسعار ${targets.length} سجل بنجاح!`);
+      showToast(
+        t(
+          `تم فصل وحماية أسعار ${targets.length} سجل بنجاح!`,
+          `Separated and protected prices for ${targets.length} record(s)!`
+        )
+      );
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.WRITE, 'visas');
       } catch {
@@ -1335,9 +1368,9 @@ export default function App() {
       });
       await batch.commit();
       setSelectedId(sampleId);
-      showToast('تمت إضافة سجل تجريبي محمي بنجاح.');
+      showToast(t('تمت إضافة سجل تجريبي محمي بنجاح.', 'Sample protected visa record added.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.CREATE, `visas/${sampleId}`);
       } catch {
@@ -1349,7 +1382,10 @@ export default function App() {
   const handleSaveBranding = async (next: BrandingSettings) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
-      showToast('سجّل دخول الإدارة أولاً لتغيير الهوية واللوغو.', 'error');
+      showToast(
+        t('سجّل دخول الإدارة أولاً لتغيير الهوية واللوغو.', 'Sign in as Admin first to change branding and logo.'),
+        'error'
+      );
       return;
     }
 
@@ -1373,10 +1409,10 @@ export default function App() {
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
-      showToast('تم حفظ الشعار والألوان ومزامنتها لجميع المستخدمين.');
+      showToast(t('تم حفظ الشعار والألوان ومزامنتها لجميع المستخدمين.', 'Logo and colors saved and synced for everyone.'));
       setSettingsOpen(false);
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.WRITE, 'settings/branding');
       } catch {
@@ -1390,7 +1426,10 @@ export default function App() {
   const handleSaveCompanyInfo = async (next: CompanySettings) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
-      showToast('سجّل دخول الإدارة أولاً لتحديث معلومات الشركة وسعر الدولار.', 'error');
+      showToast(
+        t('سجّل دخول الإدارة أولاً لتحديث معلومات الشركة وسعر الدولار.', 'Sign in as Admin first to update company info and USD rate.'),
+        'error'
+      );
       return;
     }
 
@@ -1421,10 +1460,12 @@ export default function App() {
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
-      showToast('تم حفظ معلومات الشركة وسعر الدولار ومزامنتها للجميع.');
+      showToast(
+        t('تم حفظ معلومات الشركة وسعر الدولار ومزامنتها للجميع.', 'Company info and USD rate saved and synced for everyone.')
+      );
       setSettingsOpen(false);
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.WRITE, 'settings/company');
       } catch {
@@ -1438,7 +1479,7 @@ export default function App() {
   const handleSaveBanner = async (draft: BannerDraftInput, editingId?: string) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
-      showToast('صلاحية الإدارة مطلوبة لإدارة صور الإعلانات.', 'error');
+      showToast(t('صلاحية الإدارة مطلوبة لإدارة صور الإعلانات.', 'Admin permission is required to manage banners.'), 'error');
       return;
     }
 
@@ -1463,7 +1504,7 @@ export default function App() {
           updatedBy: uid,
           updatedAt: serverTimestamp(),
         });
-        showToast('تم تحديث الإعلان بنجاح.');
+        showToast(t('تم تحديث الإعلان بنجاح.', 'Banner updated.'));
       } else {
         await setDoc(ref, {
           title: draft.title.trim().slice(0, FIELD_LIMITS.bannerTitle),
@@ -1475,10 +1516,10 @@ export default function App() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        showToast('تمت إضافة الإعلان للواجهة الرئيسية.');
+        showToast(t('تمت إضافة الإعلان للواجهة الرئيسية.', 'Banner added to home screen.'));
       }
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(
           error,
@@ -1503,9 +1544,13 @@ export default function App() {
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
-      showToast(!banner.active ? 'تم إظهار الإعلان في الواجهة.' : 'تم إخفاء الإعلان مؤقتاً.');
+      showToast(
+        !banner.active
+          ? t('تم إظهار الإعلان في الواجهة.', 'Banner is now visible.')
+          : t('تم إخفاء الإعلان مؤقتاً.', 'Banner hidden.')
+      );
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.UPDATE, `banners/${banner.id}`);
       } catch {
@@ -1538,9 +1583,9 @@ export default function App() {
         });
       });
       await batch.commit();
-      showToast('تم تحديث ترتيب الإعلانات.');
+      showToast(t('تم تحديث ترتيب الإعلانات.', 'Banner order updated.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.UPDATE, 'banners');
       } catch {
@@ -1556,9 +1601,9 @@ export default function App() {
     setSavingBanner(true);
     try {
       await deleteDoc(doc(db, 'banners', bannerId));
-      showToast('تم حذف الإعلان.');
+      showToast(t('تم حذف الإعلان.', 'Banner deleted.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.DELETE, `banners/${bannerId}`);
       } catch {
@@ -1572,7 +1617,10 @@ export default function App() {
   const handleSaveCommission = async (draft: CommissionDraftInput, editingId?: string) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
-      showToast('صلاحية الإدارة مطلوبة لإضافة أو تعديل العمولات.', 'error');
+      showToast(
+        t('صلاحية الإدارة مطلوبة لإضافة أو تعديل العمولات.', 'Admin permission is required to manage commissions.'),
+        'error'
+      );
       return;
     }
 
@@ -1589,16 +1637,16 @@ export default function App() {
       };
       if (editingId) {
         await updateDoc(doc(db, 'commissions', commId), payload);
-        showToast('تم تحديث العمولة بنجاح.');
+        showToast(t('تم تحديث العمولة بنجاح.', 'Commission updated.'));
       } else {
         await setDoc(doc(db, 'commissions', commId), {
           ...payload,
           createdAt: serverTimestamp(),
         });
-        showToast('تمت إضافة العمولة للشركات المعتمدة.');
+        showToast(t('تمت إضافة العمولة للشركات المعتمدة.', 'Commission added for approved companies.'));
       }
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(
           error,
@@ -1618,9 +1666,9 @@ export default function App() {
     setSavingCommission(true);
     try {
       await deleteDoc(doc(db, 'commissions', id));
-      showToast('تم حذف العمولة.');
+      showToast(t('تم حذف العمولة.', 'Commission deleted.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.DELETE, `commissions/${id}`);
       } catch {
@@ -1634,7 +1682,10 @@ export default function App() {
   const handleSaveGroup = async (fields: GroupFields) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
-      showToast('صلاحية الإدارة مطلوبة لإضافة أو تعديل الكروبات.', 'error');
+      showToast(
+        t('صلاحية الإدارة مطلوبة لإضافة أو تعديل الكروبات.', 'Admin permission is required to manage group tours.'),
+        'error'
+      );
       return;
     }
 
@@ -1677,11 +1728,15 @@ export default function App() {
       });
 
       await batch.commit();
-      showToast(editingGroup ? 'تم تحديث بيانات الكروب بنجاح.' : 'تمت إضافة الكروب السياحي بنجاح.');
+      showToast(
+        editingGroup
+          ? t('تم تحديث بيانات الكروب بنجاح.', 'Group tour updated.')
+          : t('تمت إضافة الكروب السياحي بنجاح.', 'Group tour added.')
+      );
       setGroupModalOpen(false);
       setEditingGroup(null);
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(
           error,
@@ -1707,9 +1762,9 @@ export default function App() {
       batch.delete(doc(db, 'groups_traveler_prices', deleteGroupTarget.id));
       await batch.commit();
       setDeleteGroupTarget(null);
-      showToast('تم حذف الكروب بالكامل.');
+      showToast(t('تم حذف الكروب بالكامل.', 'Group tour deleted.'));
     } catch (error) {
-      showToast(extractFriendlyErrorMessage(error), 'error');
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
       try {
         handleFirestoreError(error, OperationType.DELETE, `groups/${deleteGroupTarget.id}`);
       } catch {
@@ -1728,20 +1783,21 @@ export default function App() {
     const text = formatVisaTextForAudience(visa, audience, {
       currency: currencyMode,
       exchangeRate: companyInfo.exchangeRate,
+      lang,
     });
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(`${visa.id}_${keySuffix}`);
       const msg =
         audience === 'company'
-          ? 'تم نسخ عرض الشركات (بدون سعر التسديد).'
+          ? t('تم نسخ عرض الشركات (بدون سعر التسديد).', 'Copied company offer (without settlement price).')
           : audience === 'traveler'
-          ? 'تم نسخ عرض المسافر (سعر المسافر فقط).'
-          : 'تم نسخ معلومات الفيزا بنجاح.';
+          ? t('تم نسخ عرض المسافر (سعر المسافر فقط).', 'Copied traveler offer (traveler price only).')
+          : t('تم نسخ معلومات الفيزا بنجاح.', 'Visa details copied.');
       showToast(msg);
       window.setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      showToast('تعذّر النسخ التلقائي على هذا المتصفح.', 'error');
+      showToast(t('تعذّر النسخ التلقائي على هذا المتصفح.', 'Auto-copy is unavailable in this browser.'), 'error');
     }
   };
 
@@ -1749,23 +1805,27 @@ export default function App() {
     const appUrl = `${window.location.origin}/`;
     const msg =
       audience === 'company'
-        ? `مرحباً، يمكنك الاطلاع على أسعار الشركات والعمولات عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nيرجى تسجيل الدخول بحساب Google ثم تواصل معنا لتفعيل صلاحية الشركة.`
+        ? isEn
+          ? `Hello, view partner pricing and commissions on ${branding.brandTitle}:\n${appUrl}\nPlease sign in with Google and contact us to activate your Company access.`
+          : `مرحباً، يمكنك الاطلاع على أسعار الشركات والعمولات عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nيرجى تسجيل الدخول بحساب Google ثم تواصل معنا لتفعيل صلاحية الشركة.`
+        : isEn
+        ? `Hello, view visa details and prices on ${branding.brandTitle}:\n${appUrl}\nSign in with Google to view prices directly.`
         : `مرحباً، يمكنك الاطلاع على تفاصيل وأسعار الفيزا عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nسجّل دخولك بحساب Google لتظهر لك الأسعار مباشرة.`;
     try {
       await navigator.clipboard.writeText(msg);
       showToast(
         audience === 'company'
-          ? 'تم نسخ رسالة الدعوة للشركات مع رابط التطبيق.'
-          : 'تم نسخ رسالة الدعوة للمسافرين مع رابط التطبيق.'
+          ? t('تم نسخ رسالة الدعوة للشركات مع رابط التطبيق.', 'Company invite message and link copied.')
+          : t('تم نسخ رسالة الدعوة للمسافرين مع رابط التطبيق.', 'Traveler invite message and link copied.')
       );
     } catch {
-      showToast('تعذّر النسخ التلقائي.', 'error');
+      showToast(t('تعذّر النسخ التلقائي.', 'Auto-copy failed.'), 'error');
     }
   };
 
   const handleExportJson = () => {
     if (!visas.length) {
-      showToast('لا توجد سجلات لتصديرها حالياً.', 'error');
+      showToast(t('لا توجد سجلات لتصديرها حالياً.', 'No records to export right now.'), 'error');
       return;
     }
     const payload = visas.map((v) => {
@@ -1799,13 +1859,13 @@ export default function App() {
     link.download = `safir-visa-backup-${dateStamp}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    showToast(`تم تصدير ${payload.length} فيزا بنجاح.`);
+    showToast(t(`تم تصدير ${payload.length} فيزا بنجاح.`, `Exported ${payload.length} visa record(s).`));
   };
 
   const handleImportJson = async (file: File) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
-      showToast('صلاحية الإدارة مطلوبة لاستيراد البيانات.', 'error');
+      showToast(t('صلاحية الإدارة مطلوبة لاستيراد البيانات.', 'Admin permission is required to import data.'), 'error');
       return;
     }
 
@@ -1820,7 +1880,7 @@ export default function App() {
         : null;
 
       if (!rawList || rawList.length === 0) {
-        showToast('الملف لا يحتوي على قائمة فيز صالحة.', 'error');
+        showToast(t('الملف لا يحتوي على قائمة فيز صالحة.', 'File does not contain a valid visa list.'), 'error');
         return;
       }
 
@@ -1873,18 +1933,23 @@ export default function App() {
       }
 
       if (importedCount === 0) {
-        showToast('لم يتم العثور على سجلات تحتوي على اسم فيزا.', 'error');
+        showToast(t('لم يتم العثور على سجلات تحتوي على اسم فيزا.', 'No records with a visa name were found.'), 'error');
         return;
       }
 
       await batch.commit();
-      showToast(`تم استيراد ${importedCount} فيزا وفصل الأسعار تلقائياً!`);
+      showToast(
+        t(
+          `تم استيراد ${importedCount} فيزا وفصل الأسعار تلقائياً!`,
+          `Imported ${importedCount} visa record(s) and separated prices automatically!`
+        )
+      );
       setSettingsOpen(false);
     } catch (error) {
       showToast(
         error instanceof SyntaxError
-          ? 'ملف JSON غير صالح. تأكد من اختيار ملف النسخة الصحيح.'
-          : extractFriendlyErrorMessage(error),
+          ? t('ملف JSON غير صالح. تأكد من اختيار ملف النسخة الصحيح.', 'Invalid JSON file. Please pick a valid backup file.')
+          : extractFriendlyErrorMessage(error, lang),
         'error'
       );
       if (!(error instanceof SyntaxError)) {
@@ -1917,7 +1982,21 @@ export default function App() {
     <div className="flex min-h-screen flex-col">
       {/* Header matching Safir Baghdad brand identity */}
       <header className="brand-header-bg text-white shadow-sm">
-        <div className="mx-auto flex max-w-[1180px] flex-col items-stretch gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-6">
+        {/* Physical top-left compact language toggle (stays top-left in both RTL & LTR) */}
+        <div dir="ltr" className="mx-auto flex max-w-[1180px] justify-start px-4 pt-2.5 sm:px-5 sm:pt-3">
+          <button
+            type="button"
+            onClick={toggleLang}
+            aria-label={isEn ? 'Switch language to Arabic' : 'Switch language to English'}
+            title={isEn ? 'التحويل إلى العربية' : 'Switch to English'}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-bold tracking-wide text-white transition hover:bg-white/20"
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0" />
+            <span>{isEn ? 'عربي' : 'EN'}</span>
+          </button>
+        </div>
+
+        <div className="mx-auto flex max-w-[1180px] flex-col items-stretch gap-3 px-4 pt-2 pb-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:pt-2 sm:pb-5">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-black/25 p-1 sm:h-20 sm:w-20 sm:rounded-2xl">
               {logoLoadFailed ? (
@@ -1925,7 +2004,7 @@ export default function App() {
               ) : (
                 <img
                   src={activeLogoSrc}
-                  alt={`شعار ${branding.brandTitle}`}
+                  alt={t(`شعار ${branding.brandTitle}`, `${branding.brandTitle} logo`)}
                   referrerPolicy="no-referrer"
                   onError={() => setLogoLoadFailed(true)}
                   className="h-full w-full rounded-lg object-contain sm:rounded-xl"
@@ -1938,7 +2017,9 @@ export default function App() {
               </h1>
               {branding.brandSubtitle ? (
                 <p className="mt-0.5 text-xs leading-5 text-white/85 sm:mt-1 sm:text-sm">
-                  {branding.brandSubtitle}
+                  {isEn && branding.brandSubtitle === 'شركة سفير بغداد للسفر والسياحة'
+                    ? 'Safir Baghdad Travel & Tourism'
+                    : branding.brandSubtitle}
                 </p>
               ) : null}
             </div>
@@ -1951,7 +2032,7 @@ export default function App() {
               className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/25 bg-white/15 px-1.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/25 sm:gap-1.5 sm:whitespace-nowrap sm:px-3.5 sm:text-sm"
             >
               <Phone className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-              <span className="truncate">معلومات الشركة</span>
+              <span className="truncate">{t('معلومات الشركة', 'Company Info')}</span>
             </button>
 
             <button
@@ -1960,7 +2041,7 @@ export default function App() {
               className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-white/10 px-1.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/20 sm:gap-1.5 sm:whitespace-nowrap sm:px-3.5 sm:text-sm"
             >
               <Settings className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-              <span className="truncate">الإعدادات</span>
+              <span className="truncate">{t('الإعدادات', 'Settings')}</span>
             </button>
 
             {!authReady ? (
@@ -1969,11 +2050,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignOut}
-                title={user.email || 'تسجيل الخروج'}
+                title={user.email || t('تسجيل الخروج', 'Sign Out')}
                 className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-white/10 px-1.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/20 sm:gap-1.5 sm:whitespace-nowrap sm:px-3.5 sm:text-sm"
               >
                 <LogOut className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span className="truncate">خروج</span>
+                <span className="truncate">{t('خروج', 'Sign Out')}</span>
               </button>
             ) : (
               <button
@@ -1983,7 +2064,7 @@ export default function App() {
                 style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
               >
                 <LogIn className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span className="truncate">تسجيل الدخول</span>
+                <span className="truncate">{t('تسجيل الدخول', 'Sign In')}</span>
               </button>
             )}
           </div>
@@ -1998,7 +2079,15 @@ export default function App() {
             <div className="flex items-start gap-2.5">
               <Lock className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="leading-6">
-                حسابك <strong>({clientProfile?.companyName || user.email})</strong> بانتظار موافقة إدارة سفير بغداد. يمكنك تصفح معلومات الفيز الآن، وستظهر لك الأسعار فور تفعيل حسابك.
+                {isEn ? (
+                  <>
+                    Your account <strong>({clientProfile?.companyName || user.email})</strong> is awaiting approval from Safir Baghdad management. You can browse visa details now, and prices will appear once approved.
+                  </>
+                ) : (
+                  <>
+                    حسابك <strong>({clientProfile?.companyName || user.email})</strong> بانتظار موافقة إدارة سفير بغداد. يمكنك تصفح معلومات الفيز الآن، وستظهر لك الأسعار فور تفعيل حسابك.
+                  </>
+                )}
               </div>
             </div>
             {clientProfile ? (
@@ -2007,13 +2096,16 @@ export default function App() {
                 onClick={() => setEditingProfileModal(true)}
                 className="shrink-0 cursor-pointer rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
               >
-                تعديل الاسم / الهاتف
+                {t('تعديل الاسم / الهاتف', 'Edit Name / Phone')}
               </button>
             ) : null}
           </div>
         ) : effectiveRole === 'blocked' ? (
           <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
-            تم إيقاف صلاحية عرض الأسعار لهذا الحساب. للاستفسار يرجى التواصل مع إدارة شركة سفير بغداد.
+            {t(
+              'تم إيقاف صلاحية عرض الأسعار لهذا الحساب. للاستفسار يرجى التواصل مع إدارة شركة سفير بغداد.',
+              'Price access has been disabled for this account. Please contact Safir Baghdad management for assistance.'
+            )}
           </div>
         ) : null}
 
@@ -2023,7 +2115,15 @@ export default function App() {
             <div className="flex items-start gap-2.5">
               <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
               <div className="leading-6">
-                لديك <strong className="tabular-nums">{legacyPriceCount}</strong> سجل قديم يحتاج فصل الأسعار إلى خزنة الإدارة المحمية حتى لا يرى أحد سعر التسديد.
+                {isEn ? (
+                  <>
+                    You have <strong className="tabular-nums">{legacyPriceCount}</strong> legacy record(s) needing price separation into the protected Admin vault so settlement prices remain private.
+                  </>
+                ) : (
+                  <>
+                    لديك <strong className="tabular-nums">{legacyPriceCount}</strong> سجل قديم يحتاج فصل الأسعار إلى خزنة الإدارة المحمية حتى لا يرى أحد سعر التسديد.
+                  </>
+                )}
               </div>
             </div>
             <button
@@ -2032,7 +2132,9 @@ export default function App() {
               onClick={handleMigrateLegacyPrices}
               className="shrink-0 cursor-pointer rounded-xl bg-amber-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-amber-800 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950"
             >
-              {migratingLegacy ? 'جاري الترقية...' : 'فصل وحماية الأسعار الآن'}
+              {migratingLegacy
+                ? t('جاري الترقية...', 'Upgrading...')
+                : t('فصل وحماية الأسعار الآن', 'Separate & Protect Prices Now')}
             </button>
           </div>
         ) : null}
@@ -2046,23 +2148,23 @@ export default function App() {
 
         {/* Service Categories Navigation (Commissions strictly visible to Admin & Approved Companies) */}
         <nav
-          aria-label="أقسام الشركة"
+          aria-label={t('أقسام الشركة', 'Company sections')}
           className={`mb-5 grid grid-cols-2 gap-2 sm:mb-6 sm:gap-2.5 ${
             canViewCommissions ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
           }`}
         >
           {(
             [
-              { id: 'flights' as ServiceCategory, label: 'الطيران', sub: 'حجوزات وتجييك', Icon: Plane },
-              { id: 'hotels' as ServiceCategory, label: 'الفنادق', sub: 'إقامة وحجوزات', Icon: Hotel },
-              { id: 'visa' as ServiceCategory, label: 'الفيزا', sub: `${visas.length} متاحة`, Icon: FileText },
-              { id: 'groups' as ServiceCategory, label: 'الكروبات', sub: `${groups.length} متاحة`, Icon: Compass },
+              { id: 'flights' as ServiceCategory, label: t('الطيران', 'Flights'), sub: t('حجوزات وتجييك', 'Bookings & Check'), Icon: Plane },
+              { id: 'hotels' as ServiceCategory, label: t('الفنادق', 'Hotels'), sub: t('إقامة وحجوزات', 'Stays & Bookings'), Icon: Hotel },
+              { id: 'visa' as ServiceCategory, label: t('الفيزا', 'Visas'), sub: t(`${visas.length} متاحة`, `${visas.length} available`), Icon: FileText },
+              { id: 'groups' as ServiceCategory, label: t('الكروبات', 'Groups'), sub: t(`${groups.length} متاحة`, `${groups.length} available`), Icon: Compass },
               ...(canViewCommissions
                 ? [
                     {
                       id: 'commissions' as ServiceCategory,
-                      label: 'العمولات',
-                      sub: 'للشركات فقط',
+                      label: t('العمولات', 'Commissions'),
+                      sub: t('للشركات فقط', 'Partners only'),
                       Icon: Percent,
                     },
                   ]
@@ -2076,7 +2178,7 @@ export default function App() {
                 key={id}
                 type="button"
                 onClick={() => setActiveCategory(id)}
-                className={`flex cursor-pointer items-center gap-2.5 rounded-2xl border px-3 py-2.5 text-right transition sm:gap-3 sm:px-4 sm:py-3 ${
+                className={`flex cursor-pointer items-center gap-2.5 rounded-2xl border px-3 py-2.5 text-start transition sm:gap-3 sm:px-4 sm:py-3 ${
                   spanLastOnMobile ? 'col-span-2 sm:col-span-1' : ''
                 } ${
                   active
@@ -2155,14 +2257,17 @@ export default function App() {
         {/* Toolbar */}
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute top-1/2 start-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث عن فيزا أو دولة أو متطلب... مثال: دبي، الإمارات، تركيا"
-              aria-label="البحث عن فيزا"
-              className="w-full rounded-xl border border-slate-200 bg-white py-3 pr-10 pl-4 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#5479ac] focus:ring-2 focus:ring-[#082653]/10 dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:ring-sky-400/15"
+              placeholder={t(
+                'ابحث عن فيزا أو دولة أو متطلب... مثال: دبي، الإمارات، تركيا',
+                'Search visa, country, or requirement... e.g., Dubai, UAE, Turkey'
+              )}
+              aria-label={t('البحث عن فيزا', 'Search visas')}
+              className="w-full rounded-xl border border-slate-200 bg-white py-3 ps-10 pe-4 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#5479ac] focus:ring-2 focus:ring-[#082653]/10 dark:border-slate-700 dark:bg-[#101c30] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-400 dark:focus:ring-sky-400/15"
             />
           </div>
 
@@ -2176,7 +2281,9 @@ export default function App() {
                 >
                   <Users className="h-4 w-4 shrink-0" />
                   <span>
-                    {pendingClientsCount > 0 ? `طلبات العملاء (${pendingClientsCount})` : 'العملاء'}
+                    {pendingClientsCount > 0
+                      ? t(`طلبات العملاء (${pendingClientsCount})`, `Client Requests (${pendingClientsCount})`)
+                      : t('العملاء', 'Clients')}
                   </span>
                 </button>
                 <button
@@ -2186,7 +2293,7 @@ export default function App() {
                   style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
                 >
                   <Plus className="h-4 w-4 shrink-0" />
-                  <span>إضافة فيزا</span>
+                  <span>{t('إضافة فيزا', 'Add Visa')}</span>
                 </button>
               </>
             ) : !user ? (
@@ -2197,7 +2304,7 @@ export default function App() {
                 style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
               >
                 <LogIn className="h-4 w-4 shrink-0" />
-                <span>سجّل لعرض الأسعار</span>
+                <span>{t('سجّل لعرض الأسعار', 'Sign In for Prices')}</span>
               </button>
             ) : null}
           </div>
@@ -2207,18 +2314,20 @@ export default function App() {
         <div className="mb-4 flex flex-col items-start gap-2 text-xs text-slate-500 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2">
             <span className="tabular-nums font-medium">
-              {loadingVisas ? 'جاري تحميل البيانات...' : `${filteredVisas.length} فيزا معروضة`}
+              {loadingVisas
+                ? t('جاري تحميل البيانات...', 'Loading data...')
+                : t(`${filteredVisas.length} فيزا معروضة`, `${filteredVisas.length} visa(s) shown`)}
             </span>
             {searchQuery.trim() && !loadingVisas ? (
               <>
                 <span aria-hidden="true">·</span>
-                <span>من أصل {visas.length}</span>
+                <span>{t(`من أصل ${visas.length}`, `of ${visas.length}`)}</span>
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="cursor-pointer font-semibold text-slate-700 underline-offset-4 hover:underline dark:text-slate-200"
                 >
-                  مسح البحث
+                  {t('مسح البحث', 'Clear search')}
                 </button>
               </>
             ) : null}
@@ -2227,7 +2336,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-3">
             {companyInfo.exchangeRate > 0 ? (
               <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-[#101c30]">
-                <ArrowLeftRight className="mr-1.5 h-3.5 w-3.5 text-slate-400" />
+                <ArrowLeftRight className="ms-1.5 h-3.5 w-3.5 text-slate-400" />
                 <button
                   type="button"
                   onClick={() => setCurrencyMode('USD')}
@@ -2237,7 +2346,7 @@ export default function App() {
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
-                  دولار ($)
+                  {t('دولار ($)', 'USD ($)')}
                 </button>
                 <button
                   type="button"
@@ -2248,7 +2357,7 @@ export default function App() {
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
-                  عراقي (د.ع)
+                  {t('عراقي (د.ع)', 'IQD')}
                 </button>
                 <span className="tabular-nums hidden px-2 text-[11px] text-slate-400 sm:inline dark:text-slate-500">
                   100$ = {formatIqdNumber(companyInfo.exchangeRate * 100)}
@@ -2259,22 +2368,31 @@ export default function App() {
             <div>
               {effectiveRole === 'admin' ? (
                 <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  الإدارة — عرض وتعديل جميع الأسعار (التسديد · الشركات · المسافرين)
+                  {t(
+                    'الإدارة — عرض وتعديل جميع الأسعار (التسديد · الشركات · المسافرين)',
+                    'Admin — view & edit all prices (Settlement · Companies · Travelers)'
+                  )}
                 </span>
               ) : effectiveRole === 'company' ? (
                 <span className="font-semibold text-blue-700 dark:text-sky-400">
-                  حساب شركة معتمدة ({clientProfile?.companyName}) — أسعار الشركات
+                  {t(
+                    `حساب شركة معتمدة (${clientProfile?.companyName}) — أسعار الشركات`,
+                    `Approved Company (${clientProfile?.companyName}) — partner prices`
+                  )}
                 </span>
               ) : effectiveRole === 'traveler' ? (
                 <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  حساب مسافر معتمد ({clientProfile?.companyName}) — أسعار المسافرين
+                  {t(
+                    `حساب مسافر معتمد (${clientProfile?.companyName}) — أسعار المسافرين`,
+                    `Traveler Account (${clientProfile?.companyName}) — traveler prices`
+                  )}
                 </span>
               ) : effectiveRole === 'pending' ? (
-                <span>بانتظار موافقة الإدارة لعرض الأسعار</span>
+                <span>{t('بانتظار موافقة الإدارة لعرض الأسعار', 'Awaiting admin approval to view prices')}</span>
               ) : effectiveRole === 'blocked' ? (
-                <span className="text-red-600 dark:text-red-400">حساب موقوف</span>
+                <span className="text-red-600 dark:text-red-400">{t('حساب موقوف', 'Account suspended')}</span>
               ) : (
-                <span>سجّل الدخول لعرض أسعار المسافرين مباشرة</span>
+                <span>{t('سجّل الدخول لعرض أسعار المسافرين مباشرة', 'Sign in to view traveler prices')}</span>
               )}
             </div>
           </div>
@@ -2292,7 +2410,7 @@ export default function App() {
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-[#101c30]">
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
               <h2 className="font-display text-base font-bold text-[#082653] dark:text-white">
-                الفيز المسجلة
+                {t('الفيز المسجلة', 'Visa Catalog')}
               </h2>
               {isAdmin ? (
                 <button
@@ -2300,7 +2418,7 @@ export default function App() {
                   onClick={() => openSettings('data')}
                   className="cursor-pointer text-xs font-semibold text-slate-500 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                 >
-                  روابط المشاركة / استيراد
+                  {t('روابط المشاركة / استيراد', 'Share links / Import')}
                 </button>
               ) : null}
             </div>
@@ -2318,8 +2436,8 @@ export default function App() {
               <div className="py-12 text-center">
                 <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
                   {searchQuery.trim()
-                    ? 'لا توجد نتائج مطابقة لبحثك.'
-                    : 'لا توجد فيز مسجلة في قاعدة البيانات بعد.'}
+                    ? t('لا توجد نتائج مطابقة لبحثك.', 'No matching results found.')
+                    : t('لا توجد فيز مسجلة في قاعدة البيانات بعد.', 'No visas added yet.')}
                 </p>
                 {!searchQuery.trim() && isAdmin ? (
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -2328,26 +2446,26 @@ export default function App() {
                       onClick={openAddVisa}
                       className="brand-primary-bg cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90"
                     >
-                      إضافة أول فيزا
+                      {t('إضافة أول فيزا', 'Add First Visa')}
                     </button>
                     <button
                       type="button"
                       onClick={handleAddSampleVisa}
                       className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
-                      إضافة سجل تجريبي
+                      {t('إضافة سجل تجريبي', 'Add Sample Record')}
                     </button>
                     <button
                       type="button"
                       onClick={() => openSettings('data')}
                       className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
-                      استيراد بياناتك القديمة
+                      {t('استيراد بياناتك القديمة', 'Import Legacy Data')}
                     </button>
                   </div>
                 ) : !searchQuery.trim() ? (
                   <p className="mt-2 text-xs text-slate-400 dark:text-slate-500">
-                    تقوم الإدارة بإضافة وتحديث أسعار الفيز قريباً.
+                    {t('تقوم الإدارة بإضافة وتحديث أسعار الفيز قريباً.', 'Management will add and update visa prices soon.')}
                   </p>
                 ) : null}
               </div>
@@ -2357,15 +2475,15 @@ export default function App() {
                   const isActive = selectedVisa?.id === visa.id;
                   const metaPrices: string[] = [];
                   const fmtList = (raw: string) =>
-                    formatPriceForDisplay(raw, currencyMode, companyInfo.exchangeRate).primary;
+                    formatPriceForDisplay(raw, currencyMode, companyInfo.exchangeRate, '—', lang).primary;
                   if (effectiveRole === 'admin') {
-                    if (visa.settlement) metaPrices.push(`التسديد: ${fmtList(visa.settlement)}`);
-                    if (visa.companies) metaPrices.push(`الشركات: ${fmtList(visa.companies)}`);
-                    if (visa.traveler) metaPrices.push(`المسافر: ${fmtList(visa.traveler)}`);
+                    if (visa.settlement) metaPrices.push(`${t('التسديد:', 'Settlement:')} ${fmtList(visa.settlement)}`);
+                    if (visa.companies) metaPrices.push(`${t('الشركات:', 'Company:')} ${fmtList(visa.companies)}`);
+                    if (visa.traveler) metaPrices.push(`${t('المسافر:', 'Traveler:')} ${fmtList(visa.traveler)}`);
                   } else if (effectiveRole === 'company' && visa.companies) {
-                    metaPrices.push(`سعر الشركات: ${fmtList(visa.companies)}`);
+                    metaPrices.push(`${t('سعر الشركات:', 'Company Price:')} ${fmtList(visa.companies)}`);
                   } else if (effectiveRole === 'traveler' && visa.traveler) {
-                    metaPrices.push(`السعر: ${fmtList(visa.traveler)}`);
+                    metaPrices.push(`${t('السعر:', 'Price:')} ${fmtList(visa.traveler)}`);
                   }
 
                   return (
@@ -2380,7 +2498,7 @@ export default function App() {
                           }, 40);
                         }
                       }}
-                      className={`group flex w-full cursor-pointer flex-col items-start gap-1.5 rounded-xl px-3 py-3.5 text-right transition sm:px-4 sm:py-4 ${
+                      className={`group flex w-full cursor-pointer flex-col items-start gap-1.5 rounded-xl px-3 py-3.5 text-start transition sm:px-4 sm:py-4 ${
                         isActive
                           ? 'bg-slate-100/90 dark:bg-slate-800/90'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
@@ -2426,12 +2544,15 @@ export default function App() {
             className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 lg:sticky lg:top-6 dark:border-slate-800 dark:bg-[#101c30]"
           >
             <h2 className="font-display mb-4 border-b border-slate-100 pb-3 text-base font-bold text-[#082653] dark:border-slate-800 dark:text-white">
-              تفاصيل الفيزا
+              {t('تفاصيل الفيزا', 'Visa Details')}
             </h2>
 
             {!selectedVisa ? (
               <div className="py-12 text-center text-sm leading-7 text-slate-500 dark:text-slate-400">
-                اختر فيزا من القائمة لعرض التفاصيل والمتطلبات ومدة الإصدار.
+                {t(
+                  'اختر فيزا من القائمة لعرض التفاصيل والمتطلبات ومدة الإصدار.',
+                  'Select a visa from the list to view requirements and processing details.'
+                )}
               </div>
             ) : (
               <div className="space-y-5">
@@ -2448,14 +2569,16 @@ export default function App() {
 
                 {/* Role-gated Pricing Section */}
                 {effectiveRole === 'admin' ? (() => {
-                  const s = formatPriceForDisplay(selectedVisa.settlement, currencyMode, companyInfo.exchangeRate);
-                  const c = formatPriceForDisplay(selectedVisa.companies, currencyMode, companyInfo.exchangeRate);
-                  const t = formatPriceForDisplay(selectedVisa.traveler, currencyMode, companyInfo.exchangeRate);
+                  const s = formatPriceForDisplay(selectedVisa.settlement, currencyMode, companyInfo.exchangeRate, '—', lang);
+                  const c = formatPriceForDisplay(selectedVisa.companies, currencyMode, companyInfo.exchangeRate, '—', lang);
+                  const tr = formatPriceForDisplay(selectedVisa.traveler, currencyMode, companyInfo.exchangeRate, '—', lang);
                   return (
                     <div className="grid grid-cols-1 gap-2.5 border-y border-slate-100 py-4 sm:grid-cols-3 sm:gap-3 dark:border-slate-800">
                       <div className="flex items-center justify-between gap-2 sm:block">
-                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر التسديد (خاص)</div>
-                        <div className="text-left sm:mt-1 sm:text-right">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {t('سعر التسديد (خاص)', 'Settlement (Private)')}
+                        </div>
+                        <div className="text-end sm:mt-1 sm:text-start">
                           <div className="tabular-nums text-base font-bold text-slate-900 dark:text-white">
                             {s.primary}
                           </div>
@@ -2467,8 +2590,10 @@ export default function App() {
                         </div>
                       </div>
                       <div className="flex items-center justify-between gap-2 sm:block">
-                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات</div>
-                        <div className="text-left sm:mt-1 sm:text-right">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {t('سعر الشركات', 'Company Price')}
+                        </div>
+                        <div className="text-end sm:mt-1 sm:text-start">
                           <div className="tabular-nums text-base font-bold text-blue-800 dark:text-sky-300">
                             {c.primary}
                           </div>
@@ -2480,14 +2605,16 @@ export default function App() {
                         </div>
                       </div>
                       <div className="flex items-center justify-between gap-2 sm:block">
-                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر المسافر</div>
-                        <div className="text-left sm:mt-1 sm:text-right">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {t('سعر المسافر', 'Traveler Price')}
+                        </div>
+                        <div className="text-end sm:mt-1 sm:text-start">
                           <div className="tabular-nums text-base font-bold text-emerald-700 dark:text-emerald-300">
-                            {t.primary}
+                            {tr.primary}
                           </div>
-                          {t.secondary ? (
+                          {tr.secondary ? (
                             <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              {t.secondary}
+                              {tr.secondary}
                             </div>
                           ) : null}
                         </div>
@@ -2499,40 +2626,46 @@ export default function App() {
                     selectedVisa.companies,
                     currencyMode,
                     companyInfo.exchangeRate,
-                    'يُحدد عند الطلب'
+                    t('يُحدد عند الطلب', 'On request'),
+                    lang
                   );
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
                       <div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات المعتمد</div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {t('سعر الشركات المعتمد', 'Approved Company Price')}
+                        </div>
                         <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-sky-300">
                           {c.primary}
                         </div>
                         {c.secondary ? (
                           <div className="tabular-nums mt-0.5 text-sm font-semibold text-slate-500 dark:text-slate-400">
-                            يعادل {c.secondary}
+                            {t(`يعادل ${c.secondary}`, `≈ ${c.secondary}`)}
                           </div>
                         ) : null}
                       </div>
                     </div>
                   );
                 })() : effectiveRole === 'traveler' ? (() => {
-                  const t = formatPriceForDisplay(
+                  const tr = formatPriceForDisplay(
                     selectedVisa.traveler,
                     currencyMode,
                     companyInfo.exchangeRate,
-                    'يُحدد عند الطلب'
+                    t('يُحدد عند الطلب', 'On request'),
+                    lang
                   );
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
                       <div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400">سعر الفيزا للمسافر</div>
-                        <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-emerald-300">
-                          {t.primary}
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                          {t('سعر الفيزا للمسافر', 'Traveler Visa Price')}
                         </div>
-                        {t.secondary ? (
+                        <div className="tabular-nums mt-1 text-2xl font-extrabold text-[#082653] dark:text-emerald-300">
+                          {tr.primary}
+                        </div>
+                        {tr.secondary ? (
                           <div className="tabular-nums mt-0.5 text-sm font-semibold text-slate-500 dark:text-slate-400">
-                            يعادل {t.secondary}
+                            {t(`يعادل ${tr.secondary}`, `≈ ${tr.secondary}`)}
                           </div>
                         ) : null}
                       </div>
@@ -2544,10 +2677,10 @@ export default function App() {
                       <Lock className="h-4 w-4 shrink-0 text-slate-500" />
                       <span>
                         {effectiveRole === 'pending'
-                          ? 'الأسعار محمية لحين موافقة الإدارة على حسابك.'
+                          ? t('الأسعار محمية لحين موافقة الإدارة على حسابك.', 'Prices are protected until management approves your account.')
                           : effectiveRole === 'blocked'
-                          ? 'تم إيقاف عرض الأسعار لهذا الحساب.'
-                          : 'الأسعار خاصة بالعملاء والشركات المعتمدة فقط.'}
+                          ? t('تم إيقاف عرض الأسعار لهذا الحساب.', 'Price access has been disabled for this account.')
+                          : t('الأسعار خاصة بالعملاء والشركات المعتمدة فقط.', 'Prices are available to signed-in travelers and partners.')}
                       </span>
                     </div>
                     {!user ? (
@@ -2556,7 +2689,7 @@ export default function App() {
                         onClick={handleSignIn}
                         className="brand-primary-bg shrink-0 cursor-pointer rounded-xl px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90"
                       >
-                        تسجيل الدخول
+                        {t('تسجيل الدخول', 'Sign In')}
                       </button>
                     ) : null}
                   </div>
@@ -2565,27 +2698,27 @@ export default function App() {
                 {/* Timeline & approval grid */}
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
                   <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">مدة الإصدار</dt>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">{t('مدة الإصدار', 'Processing Time')}</dt>
                     <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
-                      {selectedVisa.processing || 'غير محددة'}
+                      {selectedVisa.processing || t('غير محددة', 'Not specified')}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">صلاحية الفيزا</dt>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">{t('صلاحية الفيزا', 'Validity')}</dt>
                     <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
-                      {selectedVisa.validity || 'غير محددة'}
+                      {selectedVisa.validity || t('غير محددة', 'Not specified')}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">مدة الإقامة</dt>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">{t('مدة الإقامة', 'Stay Duration')}</dt>
                     <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
-                      {selectedVisa.stay || 'غير محددة'}
+                      {selectedVisa.stay || t('غير محددة', 'Not specified')}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-slate-500 dark:text-slate-400">نسبة الموافقة / الإصدار</dt>
+                    <dt className="text-xs text-slate-500 dark:text-slate-400">{t('نسبة الموافقة / الإصدار', 'Approval Rate')}</dt>
                     <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
-                      {selectedVisa.approval || 'غير متوفرة'}
+                      {selectedVisa.approval || t('غير متوفرة', 'Not available')}
                     </dd>
                   </div>
                 </dl>
@@ -2593,7 +2726,7 @@ export default function App() {
                 {/* Requirements */}
                 <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
                   <h4 className="mb-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                    متطلبات الإصدار
+                    {t('متطلبات الإصدار', 'Requirements')}
                   </h4>
                   {requirementLines.length > 0 ? (
                     <ul className="space-y-1.5 text-sm leading-7 text-slate-700 dark:text-slate-200">
@@ -2605,7 +2738,7 @@ export default function App() {
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-sm text-slate-400 dark:text-slate-500">غير مضافة</p>
+                    <p className="text-sm text-slate-400 dark:text-slate-500">{t('غير مضافة', 'Not added')}</p>
                   )}
                 </div>
 
@@ -2613,7 +2746,7 @@ export default function App() {
                 {selectedVisa.notes ? (
                   <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
                     <h4 className="mb-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">
-                      ملاحظات إضافية
+                      {t('ملاحظات إضافية', 'Additional Notes')}
                     </h4>
                     <p className="whitespace-pre-line text-sm leading-7 text-slate-600 dark:text-slate-300">
                       {selectedVisa.notes}
@@ -2635,7 +2768,7 @@ export default function App() {
                         ) : (
                           <Building2 className="h-3.5 w-3.5" />
                         )}
-                        <span>نسخ للشركات</span>
+                        <span>{t('نسخ للشركات', 'Copy Company')}</span>
                       </button>
 
                       <button
@@ -2649,7 +2782,7 @@ export default function App() {
                         ) : (
                           <UserCheck className="h-3.5 w-3.5" />
                         )}
-                        <span>نسخ للمسافرين</span>
+                        <span>{t('نسخ للمسافرين', 'Copy Traveler')}</span>
                       </button>
 
                       <button
@@ -2662,7 +2795,7 @@ export default function App() {
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
-                        <span>نسخ الإدارة</span>
+                        <span>{t('نسخ الإدارة', 'Copy Admin')}</span>
                       </button>
 
                       <button
@@ -2671,7 +2804,7 @@ export default function App() {
                         className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:flex-initial sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
-                        <span>تعديل</span>
+                        <span>{t('تعديل', 'Edit')}</span>
                       </button>
 
                       <button
@@ -2680,7 +2813,7 @@ export default function App() {
                         className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 sm:flex-initial sm:py-2 dark:border-red-900/60 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        <span>حذف</span>
+                        <span>{t('حذف', 'Delete')}</span>
                       </button>
                     </>
                   ) : (
@@ -2704,7 +2837,11 @@ export default function App() {
                       ) : (
                         <Copy className="h-4 w-4" />
                       )}
-                      <span>{copiedKey === `${selectedVisa.id}_self` ? 'تم النسخ' : 'نسخ المعلومات'}</span>
+                      <span>
+                        {copiedKey === `${selectedVisa.id}_self`
+                          ? t('تم النسخ', 'Copied')
+                          : t('نسخ المعلومات', 'Copy Info')}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -2723,7 +2860,7 @@ export default function App() {
             SAFIR BAGHDAD
           </strong>
           <span aria-hidden="true">·</span>
-          <span>تطوير المهندس حسين النصراوي</span>
+          <span>{t('تطوير المهندس حسين النصراوي', 'Developed by Eng. Hussein Al-Nasrawi')}</span>
           <span aria-hidden="true">·</span>
           <a
             href="https://instagram.com/l.b6"
@@ -2784,10 +2921,13 @@ export default function App() {
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
-        title="حذف سجل الفيزا"
-        message={`هل أنت متأكد من حذف «${deleteTarget?.name || ''}»؟ سيتم حذفه فوراً لدى الإدارة والعملاء.`}
-        confirmLabel="نعم، احذف"
-        cancelLabel="إلغاء"
+        title={t('حذف سجل الفيزا', 'Delete Visa Record')}
+        message={t(
+          `هل أنت متأكد من حذف «${deleteTarget?.name || ''}»؟ سيتم حذفه فوراً لدى الإدارة والعملاء.`,
+          `Are you sure you want to delete "${deleteTarget?.name || ''}"? It will be removed immediately for everyone.`
+        )}
+        confirmLabel={t('نعم، احذف', 'Yes, Delete')}
+        cancelLabel={t('إلغاء', 'Cancel')}
         destructive
         busy={deletingVisa}
         onConfirm={handleConfirmDelete}
@@ -2807,10 +2947,13 @@ export default function App() {
 
       <ConfirmModal
         open={Boolean(deleteGroupTarget)}
-        title="حذف الكروب السياحي"
-        message={`هل أنت متأكد من حذف «${deleteGroupTarget?.title || ''}»؟ سيتم حذفه فوراً لدى الإدارة والعملاء.`}
-        confirmLabel="نعم، احذف"
-        cancelLabel="إلغاء"
+        title={t('حذف الكروب السياحي', 'Delete Group Tour')}
+        message={t(
+          `هل أنت متأكد من حذف «${deleteGroupTarget?.title || ''}»؟ سيتم حذفه فوراً لدى الإدارة والعملاء.`,
+          `Are you sure you want to delete "${deleteGroupTarget?.title || ''}"? It will be removed immediately for everyone.`
+        )}
+        confirmLabel={t('نعم، احذف', 'Yes, Delete')}
+        cancelLabel={t('إلغاء', 'Cancel')}
         destructive
         busy={deletingGroup}
         onConfirm={handleConfirmDeleteGroup}

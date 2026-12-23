@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { LanguageProvider } from './lib/i18n.tsx';
 import './index.css';
 
 const RELOAD_GUARD_KEY = 'safir_sw_reload_ts';
@@ -19,7 +19,7 @@ function safeReloadOnce() {
   window.location.reload();
 }
 
-// Recover cleanly if a stale cached HTML references an old chunk after a new deploy
+// Recover cleanly if an open tab references an old chunk after a new deploy
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
   if ('caches' in window) {
@@ -32,48 +32,43 @@ window.addEventListener('vite:preloadError', (event) => {
   }
 });
 
-// Ensure dev previews never remain stuck behind an old service worker
-if (import.meta.env.DEV && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((regs) => {
-    regs.forEach((reg) => reg.unregister().catch(() => {}));
-  });
+// Unregister any stale service workers and clear old Workbox caches so updates appear immediately
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  try {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((reg) => reg.unregister().catch(() => {}))))
+      .catch(() => {
+        // ignore restricted WebView errors
+      });
+  } catch {
+    // ignore unsupported environments
+  }
 }
 
-// In production (Vercel), check for new app versions safely with reload-loop protection
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (typeof window !== 'undefined' && 'caches' in window) {
   try {
-    let reloading = false;
-    const hadController = Boolean(navigator.serviceWorker.controller);
-
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || reloading) return;
-      reloading = true;
-      safeReloadOnce();
-    });
-
-    registerSW({
-      immediate: true,
-      onRegisteredSW(_swUrl, registration) {
-        if (!registration) return;
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            registration.update().catch(() => {
-              // ignore offline check failures
-            });
-          }
-        });
-      },
-      onRegisterError() {
-        // Never crash app startup if SW registration fails in restricted WebViews
-      },
-    });
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.includes('workbox') || k.includes('precache') || k.includes('fonts-cache'))
+            .map((k) => caches.delete(k).catch(() => {}))
+        )
+      )
+      .catch(() => {
+        // ignore restricted WebView errors
+      });
   } catch {
-    // Never crash app startup on unsupported browsers
+    // ignore unsupported environments
   }
 }
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    <LanguageProvider>
+      <App />
+    </LanguageProvider>
   </ErrorBoundary>
 );

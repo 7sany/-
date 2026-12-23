@@ -8,6 +8,7 @@ import {
   PhoneCall,
 } from 'lucide-react';
 import { isSafeBannerLink, type BannerAd } from '../lib/constants';
+import { useLanguage } from '../lib/i18n';
 
 const AUTO_ADVANCE_MS = 5000;
 
@@ -18,6 +19,7 @@ interface BannerCarouselProps {
 }
 
 export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCarouselProps) {
+  const { t } = useLanguage();
   const activeBanners = banners.filter((b) => b.active && b.imageDataUrl);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -43,7 +45,12 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
         className="mb-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-white/70 px-4 py-3.5 text-xs font-semibold text-slate-600 transition hover:border-[var(--brand-primary)] hover:bg-white hover:text-[#082653] dark:border-slate-700 dark:bg-[#101c30]/60 dark:text-slate-300 dark:hover:border-sky-400 dark:hover:text-white"
       >
         <ImagePlus className="h-4 w-4 shrink-0" />
-        <span>إضافة إعلانات وصور متحركة للواجهة الرئيسية (تتغير كل 5 ثواني)</span>
+        <span>
+          {t(
+            'إضافة إعلانات وصور متحركة للواجهة الرئيسية (تتغير كل 5 ثواني)',
+            'Add rotating promotional banners to the home screen (every 5s)'
+          )}
+        </span>
       </button>
     );
   }
@@ -68,7 +75,7 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
       <img
         key={current.id}
         src={current.imageDataUrl}
-        alt={current.title || 'إعلان شركة سفير بغداد'}
+        alt={current.title || t('إعلان شركة سفير بغداد', 'Safir Baghdad announcement')}
         className="relative z-10 h-full w-full object-contain transition-opacity duration-500"
       />
 
@@ -87,17 +94,17 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
               {isTel ? (
                 <>
                   <PhoneCall className="h-3.5 w-3.5" />
-                  <span>اضغط للاتصال</span>
+                  <span>{t('اضغط للاتصال', 'Tap to call')}</span>
                 </>
               ) : isWhatsApp ? (
                 <>
                   <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>اضغط للواتساب</span>
+                  <span>{t('اضغط للواتساب', 'Chat on WhatsApp')}</span>
                 </>
               ) : (
                 <>
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span>فتح الرابط</span>
+                  <span>{t('فتح الرابط', 'Open link')}</span>
                 </>
               )}
             </span>
@@ -109,7 +116,7 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
 
   return (
     <section
-      aria-label="إعلانات وعروض الشركة"
+      aria-label={t('إعلانات وعروض الشركة', 'Company offers and banners')}
       className="group relative mb-6 overflow-hidden rounded-2xl border border-slate-200/80 bg-[#082653] shadow-sm dark:border-slate-700"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
@@ -121,7 +128,7 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
           href={current.linkUrl}
           target={isTel ? undefined : '_blank'}
           rel={isTel ? undefined : 'noopener noreferrer'}
-          aria-label={current.title || 'فتح رابط الإعلان'}
+          aria-label={current.title || t('فتح رابط الإعلان', 'Open banner link')}
           className="block cursor-pointer"
         >
           {slideVisual}
@@ -136,7 +143,7 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
           <button
             type="button"
             onClick={goNext}
-            aria-label="الإعلان التالي"
+            aria-label={t('الإعلان التالي', 'Next banner')}
             className="absolute top-1/2 left-2 z-30 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-slate-950/45 text-white backdrop-blur-xs transition hover:bg-slate-950/70 sm:left-3 sm:h-9 sm:w-9"
           >
             <ChevronLeft className="h-4 w-4 sm:h-5 sm:w-5" />
@@ -144,7 +151,7 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
           <button
             type="button"
             onClick={goPrev}
-            aria-label="الإعلان السابق"
+            aria-label={t('الإعلان السابق', 'Previous banner')}
             className="absolute top-1/2 right-2 z-30 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-slate-950/45 text-white backdrop-blur-xs transition hover:bg-slate-950/70 sm:right-3 sm:h-9 sm:w-9"
           >
             <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" />
@@ -159,7 +166,7 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
                   key={b.id}
                   type="button"
                   onClick={() => setIndex(i)}
-                  aria-label={`عرض الإعلان ${i + 1}`}
+                  aria-label={t(`عرض الإعلان ${i + 1}`, `Show banner ${i + 1}`)}
                   className={`h-2 cursor-pointer rounded-full transition-all ${
                     isActive ? 'w-6 bg-white shadow-xs' : 'w-2 bg-white/50 hover:bg-white/80'
                   }`}
@@ -175,9 +182,9 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
         <button
           type="button"
           onClick={onManageBanners}
-          className="absolute top-2.5 left-2.5 z-30 cursor-pointer rounded-lg bg-slate-950/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs transition hover:bg-slate-950/80 sm:top-3 sm:left-3"
+          className="absolute top-2.5 end-2.5 z-30 cursor-pointer rounded-lg bg-slate-950/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs transition hover:bg-slate-950/80 sm:top-3 sm:end-3"
         >
-          تعديل الإعلانات
+          {t('تعديل الإعلانات', 'Manage Banners')}
         </button>
       ) : null}
     </section>
