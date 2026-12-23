@@ -36,6 +36,9 @@ export const FIELD_LIMITS = {
   bannerImageDataUrl: 450000,
   bannerLinkUrl: 500,
   maxBanners: 10,
+  commissionTitle: 140,
+  commissionAmount: 80,
+  commissionDetails: 2000,
 } as const;
 
 export const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
@@ -45,6 +48,26 @@ export const SAFE_HTTP_URL_REGEX = /^https?:\/\/[^\s]+$/i;
 export const SAFE_BANNER_LINK_REGEX = /^(https?:\/\/[^\s]+|tel:\+?[0-9]+)$/i;
 
 export type BannerLinkKind = 'url' | 'whatsapp' | 'tel';
+export type CommissionCategory = 'فيزا' | 'طيران' | 'فنادق' | 'كروبات' | 'عام';
+export const COMMISSION_CATEGORIES: CommissionCategory[] = ['فيزا', 'طيران', 'فنادق', 'كروبات', 'عام'];
+
+export interface CommissionRule {
+  id: string;
+  title: string;
+  amount: string;
+  category: CommissionCategory;
+  details: string;
+  updatedBy?: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface CommissionDraftInput {
+  title: string;
+  amount: string;
+  category: CommissionCategory;
+  details: string;
+}
 
 export interface BannerAd {
   id: string;
@@ -68,7 +91,7 @@ export interface BannerDraftInput {
 export type ClientAccountType = 'company' | 'traveler';
 export type ClientRole = 'pending' | 'company' | 'traveler' | 'blocked';
 export type EffectiveRole = 'admin' | 'company' | 'traveler' | 'pending' | 'blocked' | 'guest';
-export type ServiceCategory = 'flights' | 'hotels' | 'visa' | 'groups';
+export type ServiceCategory = 'flights' | 'hotels' | 'visa' | 'groups' | 'commissions';
 export type CurrencyMode = 'USD' | 'IQD';
 
 export interface CompanyPhone {

@@ -298,6 +298,35 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidCommission(data) {
+      return data.keys().hasAll([
+        'title',
+        'amount',
+        'category',
+        'details',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title',
+        'amount',
+        'category',
+        'details',
+        'updatedBy',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isBoundedStr(data.title, 1, 140) &&
+      isBoundedStr(data.amount, 1, 80) &&
+      data.category in ['فيزا', 'طيران', 'فنادق', 'كروبات', 'عام'] &&
+      isBoundedStr(data.details, 0, 2000) &&
+      isValidId(data.updatedBy) &&
+      data.updatedBy == request.auth.uid &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     // ---------- Connection Probe ----------
     match /test/connection {
       allow get: if true;
@@ -383,6 +412,36 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(visaId) && isAdmin();
     }
 
+    // ---------- Company-Exclusive Commissions (Approved Companies + Admin ONLY) ----------
+    match /commissions/{commissionId} {
+      allow get: if isValidId(commissionId) && (isAdmin() || isApprovedCompany());
+      allow list: if (isAdmin() || isApprovedCompany()) && request.query.limit <= 100;
+
+      allow create: if isSignedIn()
+        && isValidId(commissionId)
+        && isValidCommission(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidId(commissionId)
+        && isValidCommission(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'amount',
+          'category',
+          'details',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(commissionId) && isAdmin();
+    }
+
     // ---------- Registered Client / Company Profiles (PII-Isolated) ----------
     match /users/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
@@ -393,7 +452,7 @@ service cloud.firestore {
         && request.auth.uid == uid
         && isValidClientUser(incoming(), uid)
         && incoming().email == request.auth.token.email
-        && incoming().role == 'pending'
+        && incoming().role in ['traveler', 'pending']
         && incoming().commissionNote == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;

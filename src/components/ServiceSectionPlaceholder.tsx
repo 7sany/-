@@ -15,7 +15,7 @@ interface CategoryMeta {
   highlights: string[];
 }
 
-const CATEGORY_CONTENT: Record<Exclude<ServiceCategory, 'visa'>, CategoryMeta> = {
+const CATEGORY_CONTENT: Record<Exclude<ServiceCategory, 'visa' | 'commissions'>, CategoryMeta> = {
   flights: {
     title: 'قسم الطيران',
     subtitle: 'حجوزات التذاكر وتجييك الرحلات',
@@ -55,7 +55,7 @@ const CATEGORY_CONTENT: Record<Exclude<ServiceCategory, 'visa'>, CategoryMeta> =
 };
 
 interface ServiceSectionPlaceholderProps {
-  category: Exclude<ServiceCategory, 'visa'>;
+  category: Exclude<ServiceCategory, 'visa' | 'commissions'>;
   branding: BrandingSettings;
   companyInfo: CompanySettings;
   onOpenCompanyInfo: () => void;

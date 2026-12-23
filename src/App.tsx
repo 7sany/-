@@ -27,6 +27,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Percent,
   Phone,
   Plane,
   Plus,
@@ -66,6 +67,9 @@ import {
   type BrandingSettings,
   type ClientProfile,
   type ClientRole,
+  type CommissionCategory,
+  type CommissionDraftInput,
+  type CommissionRule,
   type CompanyPhone,
   type CompanySettings,
   type CurrencyMode,
@@ -86,10 +90,10 @@ import {
 } from './lib/firebase';
 import { BannerCarousel } from './components/BannerCarousel';
 import { ClientRegistrationModal } from './components/ClientRegistrationModal';
+import { CommissionsSection } from './components/CommissionsSection';
 import { CompanyInfoModal } from './components/CompanyInfoModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { ServiceSectionPlaceholder } from './components/ServiceSectionPlaceholder';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { VisaFormModal } from './components/VisaFormModal';
@@ -131,6 +135,9 @@ export default function App() {
   const [savingCompanyInfo, setSavingCompanyInfo] = useState(false);
   const [banners, setBanners] = useState<BannerAd[]>([]);
   const [savingBanner, setSavingBanner] = useState(false);
+  const [commissions, setCommissions] = useState<CommissionRule[]>([]);
+  const [loadingCommissions, setLoadingCommissions] = useState(false);
+  const [savingCommission, setSavingCommission] = useState(false);
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
   const [activeCategory, setActiveCategory] = useState<ServiceCategory>('visa');
@@ -155,7 +162,7 @@ export default function App() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const autoCreatedUidRef = useRef<string | null>(null);
-  const promptedUidRef = useRef<string | null>(null);
+  const detailsRef = useRef<HTMLElement>(null);
 
   const showToast = (message: string, kind: 'success' | 'error' = 'success') => {
     setToast({ message, kind });
@@ -264,16 +271,13 @@ export default function App() {
               companyName: fallbackName,
               phone: '',
               accountType: 'traveler',
-              role: 'pending',
+              role: 'traveler',
               commissionNote: '',
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             })
               .then(() => {
-                if (promptedUidRef.current !== user.uid) {
-                  promptedUidRef.current = user.uid;
-                  setEditingProfileModal(true);
-                }
+                showToast('تم تسجيل دخولك تلقائياً — يمكنك الآن تصفح أسعار المسافرين.');
               })
               .catch((err) => {
                 autoCreatedUidRef.current = null;
@@ -323,6 +327,14 @@ export default function App() {
     if (!clientProfile) return 'pending';
     return clientProfile.role;
   }, [user, isAdmin, clientProfile]);
+
+  const canViewCommissions = effectiveRole === 'admin' || effectiveRole === 'company';
+
+  useEffect(() => {
+    if (!canViewCommissions && activeCategory === 'commissions') {
+      setActiveCategory('visa');
+    }
+  }, [canViewCommissions, activeCategory]);
 
   // Live Firestore listener for public visa catalog (NO pricing fields)
   useEffect(() => {
@@ -650,6 +662,66 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  // Strictly role-gated listener for Company/Admin Commissions (denied on Firestore for travelers/guests)
+  useEffect(() => {
+    if (!authReady || !canViewCommissions) {
+      setCommissions([]);
+      setLoadingCommissions(false);
+      return;
+    }
+
+    setLoadingCommissions(true);
+    const commissionsPath = 'commissions';
+    const q = query(collection(db, commissionsPath), limit(100));
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const items: CommissionRule[] = snap.docs.map((d) => {
+          const data = d.data();
+          const rawCat = String(data.category ?? 'عام');
+          const safeCat: CommissionCategory =
+            rawCat === 'فيزا' ||
+            rawCat === 'طيران' ||
+            rawCat === 'فنادق' ||
+            rawCat === 'كروبات'
+              ? rawCat
+              : 'عام';
+          return {
+            id: d.id,
+            title: String(data.title ?? '').slice(0, FIELD_LIMITS.commissionTitle),
+            amount: String(data.amount ?? '').slice(0, FIELD_LIMITS.commissionAmount),
+            category: safeCat,
+            details: String(data.details ?? '').slice(0, FIELD_LIMITS.commissionDetails),
+            updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+            createdAt: data.createdAt ?? null,
+            updatedAt: data.updatedAt ?? null,
+          };
+        });
+
+        items.sort((a, b) => {
+          const aTime = a.updatedAt?.toMillis?.() ?? 0;
+          const bTime = b.updatedAt?.toMillis?.() ?? 0;
+          if (bTime !== aTime) return bTime - aTime;
+          return a.title.localeCompare(b.title, 'ar');
+        });
+
+        setCommissions(items);
+        setLoadingCommissions(false);
+      },
+      (error) => {
+        setCommissions([]);
+        setLoadingCommissions(false);
+        try {
+          handleFirestoreError(error, OperationType.LIST, commissionsPath);
+        } catch {
+          // Structured error logged
+        }
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, canViewCommissions]);
+
   // Merge public visa info with role-authorized pricing ONLY
   const visas: VisaRecord[] = useMemo(() => {
     return publicVisas.map((v) => {
@@ -765,12 +837,12 @@ export default function App() {
           companyName: payload.companyName,
           phone: payload.phone,
           accountType: 'traveler',
-          role: 'pending',
+          role: 'traveler',
           commissionNote: '',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        showToast('تم إرسال طلبك للإدارة. ستظهر الأسعار فور تحديد نوع حسابك.');
+        showToast('تم تفعيل حسابك تلقائياً كمسافر. يمكنك تصفح الأسعار الآن.');
       }
       setEditingProfileModal(false);
     } catch (error) {
@@ -800,11 +872,11 @@ export default function App() {
       });
       const roleMsg =
         role === 'company'
-          ? 'تم اعتماد الحساب كشركة — يرى الآن أسعار الشركات فقط.'
+          ? 'تم اعتماد الحساب كشركة — يرى الآن أسعار الشركات وقسم العمولات.'
           : role === 'traveler'
-          ? 'تم اعتماد الحساب كمسافر — يرى الآن أسعار المسافرين فقط.'
+          ? 'تم تحويل الحساب إلى مسافر — يرى أسعار المسافرين فقط بدون العمولات.'
           : role === 'blocked'
-          ? 'تم حظر الحساب وإخفاء جميع الأسعار عنه.'
+          ? 'تم حظر الحساب وإخفاء جميع الأسعار والعمولات عنه.'
           : 'تم تحديث حالة الحساب.';
       showToast(roleMsg);
     } catch (error) {
@@ -1276,6 +1348,68 @@ export default function App() {
     }
   };
 
+  const handleSaveCommission = async (draft: CommissionDraftInput, editingId?: string) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin) {
+      showToast('صلاحية الإدارة مطلوبة لإضافة أو تعديل العمولات.', 'error');
+      return;
+    }
+
+    const commId = editingId ?? `c_${Date.now()}`;
+    setSavingCommission(true);
+    try {
+      const payload = {
+        title: draft.title.trim().slice(0, FIELD_LIMITS.commissionTitle),
+        amount: draft.amount.trim().slice(0, FIELD_LIMITS.commissionAmount),
+        category: draft.category,
+        details: draft.details.trim().slice(0, FIELD_LIMITS.commissionDetails),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      };
+      if (editingId) {
+        await updateDoc(doc(db, 'commissions', commId), payload);
+        showToast('تم تحديث العمولة بنجاح.');
+      } else {
+        await setDoc(doc(db, 'commissions', commId), {
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+        showToast('تمت إضافة العمولة للشركات المعتمدة.');
+      }
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(
+          error,
+          editingId ? OperationType.UPDATE : OperationType.CREATE,
+          `commissions/${commId}`
+        );
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingCommission(false);
+    }
+  };
+
+  const handleDeleteCommission = async (id: string) => {
+    if (!isAdmin) return;
+    setSavingCommission(true);
+    try {
+      await deleteDoc(doc(db, 'commissions', id));
+      showToast('تم حذف العمولة.');
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error), 'error');
+      try {
+        handleFirestoreError(error, OperationType.DELETE, `commissions/${id}`);
+      } catch {
+        // Logged
+      }
+    } finally {
+      setSavingCommission(false);
+    }
+  };
+
   const handleCopyVisa = async (
     visa: VisaRecord,
     audience: 'admin' | 'company' | 'traveler' | 'public',
@@ -1305,8 +1439,8 @@ export default function App() {
     const appUrl = `${window.location.origin}/`;
     const msg =
       audience === 'company'
-        ? `مرحباً، يمكنك الاطلاع على أسعار الفيزا الخاصة بالشركات عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nيرجى تسجيل الدخول بحساب Google لإتاحة أسعار الشركات لك.`
-        : `مرحباً، يمكنك الاطلاع على تفاصيل وأسعار الفيزا عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nيرجى تسجيل الدخول بحساب Google لتفعيل حسابك.`;
+        ? `مرحباً، يمكنك الاطلاع على أسعار الشركات والعمولات عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nيرجى تسجيل الدخول بحساب Google ثم تواصل معنا لتفعيل صلاحية الشركة.`
+        : `مرحباً، يمكنك الاطلاع على تفاصيل وأسعار الفيزا عبر تطبيق ${branding.brandTitle}:\n${appUrl}\nسجّل دخولك بحساب Google لتظهر لك الأسعار مباشرة.`;
     try {
       await navigator.clipboard.writeText(msg);
       showToast(
@@ -1473,73 +1607,73 @@ export default function App() {
     <div className="flex min-h-screen flex-col">
       {/* Header matching Safir Baghdad brand identity */}
       <header className="brand-header-bg text-white shadow-sm">
-        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-4 px-5 py-5 sm:py-6">
-          <div className="flex min-w-0 items-center gap-4">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-black/25 p-1 sm:h-20 sm:w-20">
+        <div className="mx-auto flex max-w-[1180px] flex-col items-stretch gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-6">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-black/25 p-1 sm:h-20 sm:w-20 sm:rounded-2xl">
               {logoLoadFailed ? (
-                <Globe className="h-9 w-9 text-[#c9ad70]" />
+                <Globe className="h-7 w-7 text-[#c9ad70] sm:h-9 sm:w-9" />
               ) : (
                 <img
                   src={activeLogoSrc}
                   alt={`شعار ${branding.brandTitle}`}
                   referrerPolicy="no-referrer"
                   onError={() => setLogoLoadFailed(true)}
-                  className="h-full w-full rounded-xl object-contain"
+                  className="h-full w-full rounded-lg object-contain sm:rounded-xl"
                 />
               )}
             </div>
-            <div className="min-w-0">
-              <h1 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+            <div className="min-w-0 flex-1">
+              <h1 className="font-display text-lg font-extrabold leading-tight tracking-tight text-white sm:text-2xl">
                 {branding.brandTitle}
               </h1>
               {branding.brandSubtitle ? (
-                <p className="mt-1 truncate text-xs text-white/80 sm:text-sm">
+                <p className="mt-0.5 text-xs leading-5 text-white/85 sm:mt-1 sm:text-sm">
                   {branding.brandSubtitle}
                 </p>
               ) : null}
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="grid grid-cols-3 gap-1.5 sm:flex sm:shrink-0 sm:items-center sm:gap-2">
             <button
               type="button"
               onClick={() => setCompanyInfoOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/25 bg-white/15 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/25 sm:text-sm"
+              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/25 bg-white/15 px-1.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/25 sm:gap-1.5 sm:whitespace-nowrap sm:px-3.5 sm:text-sm"
             >
-              <Phone className="h-4 w-4 shrink-0" />
-              <span>معلومات الشركة</span>
+              <Phone className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="truncate">معلومات الشركة</span>
             </button>
-
-            <PWAInstallButton variant="header" />
 
             <button
               type="button"
               onClick={() => openSettings('appearance')}
-              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 sm:text-sm"
+              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-white/10 px-1.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/20 sm:gap-1.5 sm:whitespace-nowrap sm:px-3.5 sm:text-sm"
             >
-              <Settings className="h-4 w-4 shrink-0" />
-              <span>الإعدادات</span>
+              <Settings className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+              <span className="truncate">الإعدادات</span>
             </button>
 
-            {!authReady ? null : user ? (
+            {!authReady ? (
+              <div className="rounded-xl bg-white/10 px-2 py-2" aria-hidden="true" />
+            ) : user ? (
               <button
                 type="button"
                 onClick={handleSignOut}
                 title={user.email || 'تسجيل الخروج'}
-                className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20 sm:text-sm"
+                className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-white/10 px-1.5 py-2 text-[11px] font-semibold text-white transition hover:bg-white/20 sm:gap-1.5 sm:whitespace-nowrap sm:px-3.5 sm:text-sm"
               >
-                <LogOut className="h-4 w-4 shrink-0" />
-                <span>خروج</span>
+                <LogOut className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span className="truncate">خروج</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={handleSignIn}
-                className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-bold transition hover:opacity-90 sm:text-sm"
+                className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-bold transition hover:opacity-90 sm:gap-1.5 sm:whitespace-nowrap sm:px-3.5 sm:text-sm"
                 style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
               >
-                <LogIn className="h-4 w-4 shrink-0" />
-                <span>تسجيل الدخول</span>
+                <LogIn className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span className="truncate">تسجيل الدخول</span>
               </button>
             )}
           </div>
@@ -1547,9 +1681,9 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1180px] flex-1 px-4 py-6 sm:px-5 sm:py-8">
-        {/* Account / Approval Status Notice for Non-Admin Users */}
-        {effectiveRole === 'pending' && user ? (
+      <main className="mx-auto w-full max-w-[1180px] flex-1 px-3 py-4 sm:px-5 sm:py-8">
+        {/* Account / Approval Status Notice for Legacy Pending or Blocked Users */}
+        {effectiveRole === 'pending' && user && profileLoaded && clientProfile ? (
           <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200">
             <div className="flex items-start gap-2.5">
               <Lock className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1600,10 +1734,12 @@ export default function App() {
           onManageBanners={() => openSettings('banners')}
         />
 
-        {/* Four Main Service Categories Navigation */}
+        {/* Service Categories Navigation (Commissions strictly visible to Admin & Approved Companies) */}
         <nav
           aria-label="أقسام الشركة"
-          className="mb-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+          className={`mb-5 grid grid-cols-2 gap-2 sm:mb-6 sm:gap-2.5 ${
+            canViewCommissions ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+          }`}
         >
           {(
             [
@@ -1611,26 +1747,39 @@ export default function App() {
               { id: 'hotels' as ServiceCategory, label: 'الفنادق', sub: 'إقامة وحجوزات', Icon: Hotel },
               { id: 'visa' as ServiceCategory, label: 'الفيزا', sub: `${visas.length} متاحة`, Icon: FileText },
               { id: 'groups' as ServiceCategory, label: 'الكروبات', sub: 'رحلات سياحية', Icon: Compass },
+              ...(canViewCommissions
+                ? [
+                    {
+                      id: 'commissions' as ServiceCategory,
+                      label: 'العمولات',
+                      sub: 'للشركات فقط',
+                      Icon: Percent,
+                    },
+                  ]
+                : []),
             ] as const
           ).map(({ id, label, sub, Icon }) => {
             const active = activeCategory === id;
+            const spanLastOnMobile = canViewCommissions && id === 'commissions';
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => setActiveCategory(id)}
-                className={`flex cursor-pointer items-center gap-3 rounded-2xl border px-4 py-3 text-right transition ${
+                className={`flex cursor-pointer items-center gap-2.5 rounded-2xl border px-3 py-2.5 text-right transition sm:gap-3 sm:px-4 sm:py-3 ${
+                  spanLastOnMobile ? 'col-span-2 sm:col-span-1' : ''
+                } ${
                   active
                     ? 'brand-primary-bg border-transparent text-white shadow-sm'
                     : 'border-slate-200 bg-white text-[#082653] hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#101c30] dark:text-slate-100 dark:hover:border-slate-700 dark:hover:bg-slate-800/70'
                 }`}
               >
                 <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${
                     active ? 'bg-white/15 text-white' : 'bg-slate-100 text-[#082653] dark:bg-slate-800 dark:text-sky-300'
                   }`}
                 >
-                  <Icon className="h-5 w-5" />
+                  <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
                 </span>
                 <span className="min-w-0">
                   <span className="font-display block text-sm font-extrabold sm:text-base">
@@ -1649,7 +1798,19 @@ export default function App() {
           })}
         </nav>
 
-        {activeCategory !== 'visa' ? (
+        {activeCategory === 'commissions' && canViewCommissions ? (
+          <CommissionsSection
+            commissions={commissions}
+            loading={loadingCommissions}
+            isAdmin={isAdmin}
+            saving={savingCommission}
+            branding={branding}
+            companyPersonalNote={clientProfile?.commissionNote || ''}
+            onSave={handleSaveCommission}
+            onDelete={handleDeleteCommission}
+            onNotify={showToast}
+          />
+        ) : activeCategory !== 'visa' && activeCategory !== 'commissions' ? (
           <ServiceSectionPlaceholder
             category={activeCategory}
             branding={branding}
@@ -1710,7 +1871,7 @@ export default function App() {
         </div>
 
         {/* Quiet status line — zero pill enclosures */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="mb-4 flex flex-col items-start gap-2 text-xs text-slate-500 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:text-slate-400">
           <div className="flex flex-wrap items-center gap-2">
             <span className="tabular-nums font-medium">
               {loadingVisas ? 'جاري تحميل البيانات...' : `${filteredVisas.length} فيزا معروضة`}
@@ -1780,7 +1941,7 @@ export default function App() {
               ) : effectiveRole === 'blocked' ? (
                 <span className="text-red-600 dark:text-red-400">حساب موقوف</span>
               ) : (
-                <span>الأسعار تظهر بعد تسجيل الدخول وموافقة الإدارة</span>
+                <span>سجّل الدخول لعرض أسعار المسافرين مباشرة</span>
               )}
             </div>
           </div>
@@ -1795,7 +1956,7 @@ export default function App() {
         {/* Master-Detail Grid */}
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
           {/* Visas List */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-[#101c30]">
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-[#101c30]">
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
               <h2 className="font-display text-base font-bold text-[#082653] dark:text-white">
                 الفيز المسجلة
@@ -1878,8 +2039,15 @@ export default function App() {
                     <button
                       key={visa.id}
                       type="button"
-                      onClick={() => setSelectedId(visa.id)}
-                      className={`group flex w-full cursor-pointer flex-col items-start gap-1.5 rounded-xl px-4 py-4 text-right transition ${
+                      onClick={() => {
+                        setSelectedId(visa.id);
+                        if (window.innerWidth < 1024) {
+                          window.setTimeout(() => {
+                            detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }, 40);
+                        }
+                      }}
+                      className={`group flex w-full cursor-pointer flex-col items-start gap-1.5 rounded-xl px-3 py-3.5 text-right transition sm:px-4 sm:py-4 ${
                         isActive
                           ? 'bg-slate-100/90 dark:bg-slate-800/90'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
@@ -1920,7 +2088,10 @@ export default function App() {
           </section>
 
           {/* Details Panel */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:sticky lg:top-6 sm:p-6 dark:border-slate-800 dark:bg-[#101c30]">
+          <section
+            ref={detailsRef}
+            className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6 lg:sticky lg:top-6 dark:border-slate-800 dark:bg-[#101c30]"
+          >
             <h2 className="font-display mb-4 border-b border-slate-100 pb-3 text-base font-bold text-[#082653] dark:border-slate-800 dark:text-white">
               تفاصيل الفيزا
             </h2>
@@ -1948,39 +2119,45 @@ export default function App() {
                   const c = formatPriceForDisplay(selectedVisa.companies, currencyMode, companyInfo.exchangeRate);
                   const t = formatPriceForDisplay(selectedVisa.traveler, currencyMode, companyInfo.exchangeRate);
                   return (
-                    <div className="grid grid-cols-3 gap-3 border-y border-slate-100 py-4 dark:border-slate-800">
-                      <div>
+                    <div className="grid grid-cols-1 gap-2.5 border-y border-slate-100 py-4 sm:grid-cols-3 sm:gap-3 dark:border-slate-800">
+                      <div className="flex items-center justify-between gap-2 sm:block">
                         <div className="text-xs text-slate-500 dark:text-slate-400">سعر التسديد (خاص)</div>
-                        <div className="tabular-nums mt-1 text-base font-bold text-slate-900 dark:text-white">
-                          {s.primary}
-                        </div>
-                        {s.secondary ? (
-                          <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {s.secondary}
+                        <div className="text-left sm:mt-1 sm:text-right">
+                          <div className="tabular-nums text-base font-bold text-slate-900 dark:text-white">
+                            {s.primary}
                           </div>
-                        ) : null}
+                          {s.secondary ? (
+                            <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {s.secondary}
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
-                      <div>
+                      <div className="flex items-center justify-between gap-2 sm:block">
                         <div className="text-xs text-slate-500 dark:text-slate-400">سعر الشركات</div>
-                        <div className="tabular-nums mt-1 text-base font-bold text-blue-800 dark:text-sky-300">
-                          {c.primary}
-                        </div>
-                        {c.secondary ? (
-                          <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {c.secondary}
+                        <div className="text-left sm:mt-1 sm:text-right">
+                          <div className="tabular-nums text-base font-bold text-blue-800 dark:text-sky-300">
+                            {c.primary}
                           </div>
-                        ) : null}
+                          {c.secondary ? (
+                            <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {c.secondary}
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
-                      <div>
+                      <div className="flex items-center justify-between gap-2 sm:block">
                         <div className="text-xs text-slate-500 dark:text-slate-400">سعر المسافر</div>
-                        <div className="tabular-nums mt-1 text-base font-bold text-emerald-700 dark:text-emerald-300">
-                          {t.primary}
-                        </div>
-                        {t.secondary ? (
-                          <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                            {t.secondary}
+                        <div className="text-left sm:mt-1 sm:text-right">
+                          <div className="tabular-nums text-base font-bold text-emerald-700 dark:text-emerald-300">
+                            {t.primary}
                           </div>
-                        ) : null}
+                          {t.secondary ? (
+                            <div className="tabular-nums mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {t.secondary}
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
                   );
@@ -2118,7 +2295,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => handleCopyVisa(selectedVisa, 'company', 'co')}
-                        className="brand-primary-bg inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+                        className="brand-primary-bg inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-white transition hover:opacity-90 sm:flex-initial sm:py-2"
                       >
                         {copiedKey === `${selectedVisa.id}_co` ? (
                           <Check className="h-3.5 w-3.5" />
@@ -2131,7 +2308,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => handleCopyVisa(selectedVisa, 'traveler', 'tr')}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition hover:opacity-90"
+                        className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold transition hover:opacity-90 sm:flex-initial sm:py-2"
                         style={{ backgroundColor: branding.accentColor, color: accentBtnTextColor }}
                       >
                         {copiedKey === `${selectedVisa.id}_tr` ? (
@@ -2145,7 +2322,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => handleCopyVisa(selectedVisa, 'admin', 'adm')}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:flex-initial sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         {copiedKey === `${selectedVisa.id}_adm` ? (
                           <Check className="h-3.5 w-3.5" />
@@ -2158,7 +2335,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => openEditVisa(selectedVisa)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:flex-initial sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                         <span>تعديل</span>
@@ -2167,7 +2344,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(selectedVisa)}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/40"
+                        className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 sm:flex-initial sm:py-2 dark:border-red-900/60 dark:bg-slate-800 dark:text-red-400 dark:hover:bg-red-950/40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>حذف</span>
@@ -2187,7 +2364,7 @@ export default function App() {
                           'self'
                         )
                       }
-                      className="brand-primary-bg inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+                      className="brand-primary-bg inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 sm:w-auto"
                     >
                       {copiedKey === `${selectedVisa.id}_self` ? (
                         <Check className="h-4 w-4" />
@@ -2233,7 +2410,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-5 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-xl px-4 py-3 text-center text-sm font-semibold text-white shadow-lg ${
+          className={`fixed bottom-4 left-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 rounded-xl px-4 py-3 text-center text-xs font-semibold text-white shadow-lg sm:bottom-5 sm:text-sm ${
             toast.kind === 'error' ? 'bg-red-600' : 'brand-primary-bg'
           }`}
         >

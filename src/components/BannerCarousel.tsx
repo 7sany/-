@@ -57,7 +57,7 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
   const goNext = () => setIndex((prev) => (prev + 1) % count);
 
   const slideVisual = (
-    <div className="relative flex aspect-[16/8] max-h-[340px] w-full items-center justify-center overflow-hidden bg-[#082653] sm:aspect-[21/7]">
+    <div className="relative flex aspect-[16/9] max-h-[340px] w-full items-center justify-center overflow-hidden bg-[#082653] sm:aspect-[21/7]">
       {/* Soft blurred fill so promo flyers with text never get awkwardly cropped */}
       <img
         src={current.imageDataUrl}
@@ -74,9 +74,9 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
 
       {/* Optional subtle caption or link cue */}
       {current.title || hasLink ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-2 bg-gradient-to-t from-slate-950/75 via-slate-950/25 to-transparent px-4 pt-10 pb-8 sm:px-5 sm:pb-8">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-2 bg-gradient-to-t from-slate-950/75 via-slate-950/25 to-transparent px-3 pt-8 pb-7 sm:px-5 sm:pt-10 sm:pb-8">
           {current.title ? (
-            <div className="font-display max-w-[75%] truncate text-sm font-bold text-white drop-shadow sm:text-base">
+            <div className="font-display max-w-[68%] truncate text-xs font-bold text-white drop-shadow sm:max-w-[75%] sm:text-base">
               {current.title}
             </div>
           ) : (
@@ -137,17 +137,17 @@ export function BannerCarousel({ banners, isAdmin, onManageBanners }: BannerCaro
             type="button"
             onClick={goNext}
             aria-label="الإعلان التالي"
-            className="absolute top-1/2 left-2.5 z-30 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-slate-950/45 text-white backdrop-blur-xs transition hover:bg-slate-950/70 sm:left-3"
+            className="absolute top-1/2 left-2 z-30 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-slate-950/45 text-white backdrop-blur-xs transition hover:bg-slate-950/70 sm:left-3 sm:h-9 sm:w-9"
           >
-            <ChevronLeft className="h-5 w-5" />
+            <ChevronLeft className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
           <button
             type="button"
             onClick={goPrev}
             aria-label="الإعلان السابق"
-            className="absolute top-1/2 right-2.5 z-30 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-slate-950/45 text-white backdrop-blur-xs transition hover:bg-slate-950/70 sm:right-3"
+            className="absolute top-1/2 right-2 z-30 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-slate-950/45 text-white backdrop-blur-xs transition hover:bg-slate-950/70 sm:right-3 sm:h-9 sm:w-9"
           >
-            <ChevronRight className="h-5 w-5" />
+            <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
 
           {/* Dots */}

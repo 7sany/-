@@ -13,11 +13,13 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
     @apply bg-[#f4f7fb] text-[#15243a] antialiased transition-colors duration-200 dark:bg-[#09111f] dark:text-slate-100;
     margin: 0;
+    overflow-x: clip;
   }
 
   h1, h2, h3, .font-display {

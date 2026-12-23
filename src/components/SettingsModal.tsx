@@ -209,7 +209,7 @@ export function SettingsModal({
   const accentTextColor = getContrastingTextColor(draft.accentColor);
 
   const tabBtnClass = (active: boolean) =>
-    `flex-1 cursor-pointer whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:text-sm ${
+    `cursor-pointer rounded-lg px-2.5 py-2 text-center text-xs font-semibold leading-tight transition sm:flex-1 sm:whitespace-nowrap sm:text-sm ${
       active
         ? 'bg-white text-slate-900 shadow-sm dark:bg-[#101c30] dark:text-white'
         : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -217,7 +217,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-[2px] sm:py-8"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-2.5 backdrop-blur-[2px] sm:p-4 sm:py-8"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
@@ -233,7 +233,7 @@ export function SettingsModal({
         }
       }}
     >
-      <div className="my-auto w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6 dark:border-slate-700 dark:bg-[#101c30]">
+      <div className="my-auto w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:p-6 dark:border-slate-700 dark:bg-[#101c30]">
         <div className="mb-4 flex items-center justify-between gap-4">
           <h2 id="settings-modal-title" className="font-display text-lg font-bold text-[#082653] dark:text-white">
             الإعدادات والبيانات
@@ -248,7 +248,7 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
+        <div className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:mb-6 sm:flex sm:flex-wrap dark:bg-slate-800/80">
           <button type="button" onClick={() => setTab('appearance')} className={tabBtnClass(tab === 'appearance')}>
             المظهر
           </button>
@@ -267,7 +267,7 @@ export function SettingsModal({
           ) : null}
           {isAdmin ? (
             <button type="button" onClick={() => setTab('clients')} className={tabBtnClass(tab === 'clients')}>
-              {pendingCount > 0 ? `العملاء (${pendingCount})` : 'العملاء والموافقات'}
+              {pendingCount > 0 ? `العملاء (${pendingCount})` : 'العملاء والشركات'}
             </button>
           ) : null}
           <button type="button" onClick={() => setTab('data')} className={tabBtnClass(tab === 'data')}>
@@ -817,7 +817,7 @@ export function SettingsModal({
         {tab === 'clients' && isAdmin ? (
           <div className="space-y-4">
             <p className="text-xs leading-6 text-slate-600 dark:text-slate-300">
-              أي شخص يسجّل دخول يظهر هنا تلقائياً بدون أي أسعار. إنت وحدك تقرر من هنا إذا كان <strong>شركة</strong> أو <strong>مسافر</strong> أو <strong>محظور</strong>.
+              أي شخص يسجّل دخول يدخل تلقائياً كـ <strong>مسافر</strong> بدون انتظار موافقة. إنت وحدك تكدر تحوّل أي حساب إلى <strong>شركة</strong> (حتى يظهر له سعر الشركات وقسم <strong>العمولات</strong>) أو <strong>محظور</strong>.
             </p>
 
             <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
@@ -985,7 +985,7 @@ export function SettingsModal({
                     نسخ رسالة الدعوة ورابط التطبيق (للإدارة فقط)
                   </div>
                   <p className="mb-3.5 text-xs leading-6 text-slate-500 dark:text-slate-400">
-                    العميل يسجّل دخول عادي بحساب Google وراح يظهر اسم حسابه فوراً بتبويب «العملاء والموافقات» حتى إنت تحدد إذا هو شركة أو مسافر.
+                    أي شخص يسجّل دخول بحساب Google يدخل فوراً كمسافر، ويظهر هنا في تبويب «العملاء والشركات» حتى تحوّله إلى شركة وقت ما تريد.
                   </p>
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <button

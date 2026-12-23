@@ -361,6 +361,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CommissionRule": {
+      "title": "CommissionRule",
+      "description": "Company-exclusive commission rate or bonus rule readable strictly by verified admins and admin-approved company accounts.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "amount": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["فيزا", "طيران", "فنادق", "كروبات", "عام"]
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "amount",
+        "category",
+        "details",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -380,9 +428,13 @@
       "schema": { "$ref": "#/entities/VisaTravelerPrice" },
       "description": "Traveler prices readable by verified admins and approved travelers."
     },
+    "/commissions/{commissionId}": {
+      "schema": { "$ref": "#/entities/CommissionRule" },
+      "description": "Company-exclusive commissions readable strictly by verified admins and approved companies."
+    },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/ClientUser" },
-      "description": "Registered client/company accounts awaiting or granted admin approval."
+      "description": "Registered client/company accounts (auto-created as traveler, admin-promotable to company or blocked)."
     },
     "/settings/branding": {
       "schema": { "$ref": "#/entities/BrandingSettings" },

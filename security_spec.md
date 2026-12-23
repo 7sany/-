@@ -5,12 +5,13 @@
    - `/visas_admin_prices/{visaId}`: `settlement`, `traveler`, `companies` — strictly `isAdmin()`.
    - `/visas_company_prices/{visaId}`: `companies` — strictly `isAdmin() || isApprovedCompany()`.
    - `/visas_traveler_prices/{visaId}`: `traveler` — strictly `isAdmin() || isApprovedTraveler()`.
-2. **Mandatory Admin Approval Gate**: Newly registered users in `/users/{uid}` MUST start with `role == 'pending'` and `commissionNote == ''`. Clients CANNOT modify their own `role` or `commissionNote`.
+2. **Auto-Traveler Sign-In & Admin-Only Company Upgrade**: Newly registered users in `/users/{uid}` may start with `role == 'traveler'` (instant access to traveler prices) or `role == 'pending'`, with `commissionNote == ''`. Clients CANNOT self-assign `'company'` or modify their own `role` or `commissionNote`.
 3. **PII Isolation**: `/users/{uid}` `get` is restricted to `isAdmin() || request.auth.uid == uid`; `list` is strictly `isAdmin() && request.query.limit <= 200`.
 4. **Immutable Audit & Server Time**: `uid`, `email`, and `createdAt` are immutable after creation; `updatedAt == request.time` on every write; `updatedBy == request.auth.uid`.
 5. **Bounded Queries & Payloads**: Every `list` requires `request.query.limit <= 200`, every string is size-bounded verbatim to `firebase-blueprint.json`, and every doc ID matches `isValidId()`.
 6. **Public Company Contact & Exchange Rate (`/settings/company`)**: Publicly readable (`get` only, `list: false`); writable strictly by verified admins (`isAdmin()`). Validates URL protocol (`https?://`), caps `phones` list at 10 entries (`label <= 60`, `number 3..30`), bounds `exchangeRate` in `0..100000`, and requires server `updatedAt == request.time`.
 7. **Promotional Banners (`/banners/{bannerId}`)**: Publicly readable (`get` by valid ID, `list` with `limit <= 50`); create/update/delete strictly `isAdmin()`. Enforces `imageDataUrl <= 450000` (base64 png/jpeg/webp only), safe `linkUrl` (`""`, `https?://...`, or `tel:\+?[0-9]+`), `order` in `0..1000`, immutable `createdAt`, and server `updatedAt == request.time`.
+8. **Company-Exclusive Commissions (`/commissions/{commissionId}`)**: Strictly readable ONLY by `isAdmin() || isApprovedCompany()` (`list` requires `limit <= 100`); travelers, guests, pending, and blocked users are denied. Writes (`create`/`update`/`delete`) are strictly `isAdmin()`.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: `PERMISSION_DENIED`)
 1. Unauthenticated visitor attempting `get` or `list` on `/visas_admin_prices`.
