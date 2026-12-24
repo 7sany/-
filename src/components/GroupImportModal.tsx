@@ -76,6 +76,7 @@ function getIgnoredSheetReason(sheetName: string): string | null {
   if (/(فيزا|فيز|تأشير|تاشير|visa|e-visa|evisa)/i.test(low)) return 'فيزا (تجاهل تلقائي)';
   if (/(عمول|commission)/i.test(low)) return 'عمولات (تجاهل تلقائي)';
   if (/(تأمين|تامين|insurance)/i.test(low)) return 'تأمين صحي (تجاهل تلقائي)';
+  if (/(تذاكر|حفلة|حفله|concert|ticket|opera|مقاعد)/i.test(low)) return 'تذاكر / حفلات (تجاهل تلقائي)';
   if (/(قديم|أرشيف|ارشيف|archive|old)/i.test(low)) return 'قديم (تجاهل تلقائي)';
   return null;
 }
@@ -114,14 +115,16 @@ function extractGoogleSheetInfo(raw: string): { id: string; accountPrefix: strin
   return null;
 }
 
-function appendCurrency(val: string): string {
+function appendCurrency(val: string, defaultHint: 'USD' | 'IQD' | null = null): string {
   const v = val.trim();
   if (!v) return '';
   // Explicit currency marker already present
   if (/\$|€|د\.?\s*ع|دينار|عراقي|\biqd\b|\busd\b/i.test(v)) return v;
   const numeric = Number(v.replace(/,/g, ''));
   if (!Number.isNaN(numeric) && numeric > 0) {
-    return numeric >= 25000 ? `${v} د.ع` : `${v}$`;
+    if (numeric >= 50000) return `${v} د.ع`;
+    if (defaultHint === 'USD') return `${v}$`;
+    if (defaultHint === 'IQD') return `${v} د.ع`;
   }
   return v;
 }
@@ -147,8 +150,10 @@ function parseRowsToGroups(
       break;
     }
   }
-  const startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-  const headers = headerIdx >= 0 ? rows[headerIdx].map((h) => cleanInline(h).toLowerCase()) : [];
+  // Never guess columns on arbitrary sheets (like seat maps or ticket tables) without a real hotel/price header
+  if (headerIdx < 0) return [];
+  const startRow = headerIdx + 1;
+  const headers = rows[headerIdx].map((h) => cleanInline(h).toLowerCase());
 
   const findCol = (keywords: string[], fallback: number) => {
     const idx = headers.findIndex((h) => keywords.some((kw) => h.includes(kw)));
@@ -268,28 +273,35 @@ function parseRowsToGroups(
       const compactFlight = b.flight
         .split('\n')
         .filter((l) => !/@/.test(l))
-        .slice(0, 10)
+        .slice(0, 24)
         .join(' · ');
       if (compactFlight) extraLines.push(compactFlight);
     }
+    const headerJoined = headers.join(' ');
+    const headerCurrencyHint: 'USD' | 'IQD' | null =
+      /\$|دولار|\busd\b/i.test(headerJoined)
+        ? 'USD'
+        : /د\.?\s*ع|دينار|عراقي|\biqd\b/i.test(headerJoined)
+        ? 'IQD'
+        : null;
     if (b.packages.length > 0) {
       extraLines.push('خيارات المدد والأسعار (البالغ / الطفل مع خدمات):');
       for (const p of b.packages) {
-        const sTxt = p.sell ? appendCurrency(p.sell) : '—';
-        const sgTxt = p.single ? ` (سنكل +${appendCurrency(p.single)})` : '';
+        const sTxt = p.sell ? appendCurrency(p.sell, headerCurrencyHint) : '—';
+        const sgTxt = p.single ? ` (سنكل +${appendCurrency(p.single, headerCurrencyHint)})` : '';
         extraLines.push(`• ${p.days}: ${sTxt}${sgTxt}`);
       }
-      if (first.childNoSvc) extraLines.push(`الطفل بدون خدمات (2–6 سنة): ${appendCurrency(first.childNoSvc)}`);
-      if (first.infant) extraLines.push(`الرضيع: ${appendCurrency(first.infant)}`);
+      if (first.childNoSvc) extraLines.push(`الطفل بدون خدمات (2–6 سنة): ${appendCurrency(first.childNoSvc, headerCurrencyHint)}`);
+      if (first.infant) extraLines.push(`الرضيع: ${appendCurrency(first.infant, headerCurrencyHint)}`);
     }
 
     const noteParts: string[] = [];
     if (arParts.length > 0) noteParts.push(arParts.join(' · '));
     if (b.notes) noteParts.push(b.notes);
 
-    const sellDisp = appendCurrency(first.sell).slice(0, 78);
-    const settleDisp = appendCurrency(first.settle).slice(0, 78);
-    const singleDisp = first.single ? `+${appendCurrency(first.single)}`.slice(0, 78) : '';
+    const sellDisp = appendCurrency(first.sell, headerCurrencyHint).slice(0, 78);
+    const settleDisp = appendCurrency(first.settle, headerCurrencyHint).slice(0, 78);
+    const singleDisp = first.single ? `+${appendCurrency(first.single, headerCurrencyHint)}`.slice(0, 78) : '';
 
     return {
       id: `grp_${slug}_${String(idx + 1).padStart(2, '0')}`.slice(0, 64),

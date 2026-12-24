@@ -72,13 +72,18 @@ export function hasNewYearTag(text: string): boolean {
 export function isNonGroupNoise(g: GroupRecord): boolean {
   const dest = normalizeCleanText(g.destination || '');
   const title = normalizeCleanText(g.title || '');
+  const days = (g.days || '').trim();
   const combined = `${dest} ${title}`;
   if (!dest || dest === '.' || dest === '-' || dest === '—') return true;
-  if (/(عمولات|عموله|تامين صحي|التامين الصحي|كودات|قديم|ارشيف)/.test(combined)) return true;
+  if (/(عمولات|عموله|تامين صحي|التامين الصحي|تذاكر|حفله|حفل |كودات|قديم|ارشيف|\bopera\b)/.test(combined)) {
+    return true;
+  }
   const settle = normalizeCleanText(g.settlement || '');
   const sell = normalizeCleanText(g.selling || '');
   if (settle === 'تسديد' && !sell) return true;
   if (sell === 'مبيع' || sell === 'البيع') return true;
+  // Catch seat-map rows accidentally imported as packages (e.g. row "C", seat "3$")
+  if (/^[A-Za-z]$/.test(days) && /^\d{1,2}\$?$/.test(sell)) return true;
   return false;
 }
 
@@ -97,11 +102,12 @@ export function classifyGroupCategory(g: GroupRecord): ClassifiedGroup {
     displayTitle = cleanHotel || destRaw.replace(/^[-–._\s]+$/, '').trim() || 'كروب سياحي';
   }
 
-  // Non-group sheets (Commissions, Insurance, Old/Archive, junk ".") BEFORE country matching
+  // Non-group sheets (Commissions, Insurance, Concert Tickets, Old/Archive, junk ".") BEFORE country matching
   if (isNonGroupNoise(g)) {
     let sub = 'غير مصنف';
     if (combined.includes('عمول')) sub = 'عمولات طيران';
     else if (combined.includes('تامين')) sub = 'تأمين صحي';
+    else if (combined.includes('تذاكر') || combined.includes('opera')) sub = 'تذاكر حفلات';
     else if (combined.includes('قديم') || combined.includes('ارشيف')) sub = 'قديم';
     return {
       source,
@@ -317,5 +323,101 @@ export function classifyGroupCategory(g: GroupRecord): ClassifiedGroup {
     subCategory: destRaw || 'عام',
     displayTitle,
     isArchive: false,
+  };
+}
+
+export interface GroupDurationRow {
+  duration: string;
+  price: string;
+  single: string;
+}
+
+export interface GroupSheetMeta {
+  airline: string;
+  departTime: string;
+  returnTime: string;
+  dates: string[];
+  headerLines: string[];
+  durationRows: GroupDurationRow[];
+  otherLines: string[];
+}
+
+export function extractGroupSheetMeta(g: GroupRecord): GroupSheetMeta {
+  const extraLines = (g.extraTours || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const headerLines: string[] = [];
+  const durationRows: GroupDurationRow[] = [];
+  const otherLines: string[] = [];
+
+  for (const line of extraLines) {
+    if (line.startsWith('•') && line.includes(':')) {
+      const body = line.replace(/^•\s*/, '');
+      const colonIdx = body.indexOf(':');
+      const duration = body.slice(0, colonIdx).trim();
+      const rest = body.slice(colonIdx + 1).trim();
+      const singleMatch = rest.match(/\(سنكل\s*([^)]+)\)/);
+      const price = rest.replace(/\(سنكل\s*[^)]+\)/, '').trim();
+      const single = singleMatch ? singleMatch[1].trim() : '';
+      durationRows.push({ duration, price, single });
+      continue;
+    }
+    if (line.startsWith('خيارات المدد والأسعار')) continue;
+    if (line.includes('طيران') || line.includes('تواريخ السفر') || /\d{1,2}[-/]\d{1,2}/.test(line)) {
+      headerLines.push(line);
+      continue;
+    }
+    otherLines.push(line);
+  }
+
+  const headerBlob = [...headerLines, g.notes || ''].join(' · ');
+
+  // Extract airline name (+ optional route code like IF-IST)
+  let airline = '';
+  const airMatch = headerBlob.match(/طيران\s+([^\n·,|]{2,40})/);
+  if (airMatch) {
+    airline = airMatch[1]
+      .replace(/\*/g, '')
+      .replace(/التصريف.*$/i, '')
+      .trim();
+  }
+  if (!airline) {
+    const knownAirlines = /(فلاي بغداد|الخطوط الجوية العراقية|العراقية|طيران أور|أور|ميدل إيست|فلاي دبي|التركية|بيغاسوس|ماهان|زاكروس|قشم|أطلس|النيل|مصر للطيران|الأردنية|الطيران العماني|العمانية|Fly Baghdad|Iraqi Airways|MEA|flydubai|Turkish Airlines|Pegasus)/i;
+    const km = headerBlob.match(knownAirlines);
+    if (km) airline = km[1].trim();
+  }
+
+  // Extract departure / return times (e.g. الذهاب 17:30, العودة 21:00)
+  const depMatch = headerBlob.match(/(?:الذهاب|المغادرة|اقلاع|إقلاع)\s*[:\-]?\s*(\d{1,2}:\d{2})/);
+  const retMatch = headerBlob.match(/(?:العودة|الرجوع|الرجعة)\s*[:\-]?\s*(\d{1,2}:\d{2})/);
+  const departTime = depMatch ? depMatch[1] : '';
+  const returnTime = retMatch ? retMatch[1] : '';
+
+  // Extract travel dates cleanly without inventing anything
+  const dateSet = new Set<string>();
+  const dateHeaderLine = extraLines.find((l) => l.includes('تواريخ السفر'));
+  if (dateHeaderLine) {
+    const afterColon = dateHeaderLine.replace(/^.*?تواريخ السفر\s*:\s*/, '');
+    for (const part of afterColon.split('|')) {
+      const p = part.trim();
+      if (p) dateSet.add(p);
+    }
+  } else {
+    const fullDates = headerBlob.match(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g) ?? [];
+    for (const d of fullDates) {
+      if (!dateSet.has(d)) dateSet.add(d);
+    }
+  }
+
+  return {
+    airline: airline.slice(0, 48),
+    departTime,
+    returnTime,
+    dates: Array.from(dateSet).slice(0, 20),
+    headerLines,
+    durationRows,
+    otherLines,
   };
 }
