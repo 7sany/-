@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { CheckCircle2, FileSpreadsheet, Layers, Upload, X } from 'lucide-react';
+import { CheckCircle2, Copy, Download, FileSpreadsheet, Layers, Link2, Loader2, Upload, X } from 'lucide-react';
 import type { BrandingSettings } from '../lib/constants';
 import { ISTANBUL_GROUPS_SEED, type SeededGroupItem } from '../lib/istanbulGroupsSeed';
 import { useLanguage } from '../lib/i18n';
@@ -85,6 +85,12 @@ function safeDocSlug(raw: string, fallback: string): string {
     hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
   }
   return `${fallback}_${Math.abs(hash).toString(36).slice(0, 10)}`;
+}
+
+function extractGoogleSheetId(raw: string): string | null {
+  const cleaned = raw.trim();
+  const match = cleaned.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  return match ? match[1] : null;
 }
 
 function appendCurrency(val: string): string {
@@ -286,10 +292,19 @@ export function GroupImportModal({
   const { t } = useLanguage();
   const [tab, setTab] = useState<'workbook' | 'istanbul'>('workbook');
   const [fileName, setFileName] = useState('');
+  const [sheetUrl, setSheetUrl] = useState('');
+  const [fetchingUrl, setFetchingUrl] = useState(false);
+  const [directDownloadUrl, setDirectDownloadUrl] = useState('');
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [sheetPacks, setSheetPacks] = useState<ParsedSheetPack[]>([]);
   const [selectedSheets, setSelectedSheets] = useState<Record<string, boolean>>({});
   const [parseError, setParseError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const parsedSheetId = useMemo(() => extractGoogleSheetId(sheetUrl), [sheetUrl]);
+  const computedDownloadUrl = parsedSheetId
+    ? `https://docs.google.com/spreadsheets/d/${parsedSheetId}/export?format=xlsx`
+    : '';
 
   const selectedItems = useMemo(() => {
     const all: SeededGroupItem[] = [];
@@ -303,61 +318,113 @@ export function GroupImportModal({
 
   if (!open) return null;
 
+  const parseWorkbookBuffer = (buffer: ArrayBuffer, sourceName: string) => {
+    const workbook = XLSX.read(buffer, { type: 'array' });
+    const packs: ParsedSheetPack[] = [];
+    const initialSelected: Record<string, boolean> = {};
+
+    for (const sheetName of workbook.SheetNames) {
+      if (isVisaSheetName(sheetName)) {
+        packs.push({
+          sheetName,
+          destination: sheetName,
+          items: [],
+          skippedAsVisa: true,
+        });
+        continue;
+      }
+      const ws = workbook.Sheets[sheetName];
+      const aoa = XLSX.utils.sheet_to_json<string[]>(ws, {
+        header: 1,
+        defval: '',
+        raw: false,
+      });
+      const destination = normalizeSheetDestination(
+        workbook.SheetNames.length === 1
+          ? sourceName.replace(/\.(xlsx|xls|csv)$/i, '')
+          : sheetName
+      );
+      const items = parseRowsToGroups(aoa, destination, sheetName);
+      packs.push({
+        sheetName,
+        destination,
+        items,
+        skippedAsVisa: false,
+      });
+      if (items.length > 0) {
+        initialSelected[sheetName] = true;
+      }
+    }
+
+    setSheetPacks(packs);
+    setSelectedSheets(initialSelected);
+    if (packs.every((p) => p.items.length === 0)) {
+      setParseError(
+        t(
+          'لم يتم العثور على صفوف فنادق مطابقة في الملف. تأكد من رفع ملف الإكسل الأصلي (.xlsx) أو ملف CSV.',
+          'No matching hotel rows found. Make sure you upload the original .xlsx Excel workbook or CSV.'
+        )
+      );
+    }
+  };
+
+  const handleFetchFromUrl = async () => {
+    if (!parsedSheetId || !computedDownloadUrl) {
+      setParseError(
+        t(
+          'الصق رابط Google Sheets كامل (يحتوي على /spreadsheets/d/...).',
+          'Paste a full Google Sheets link containing /spreadsheets/d/...'
+        )
+      );
+      return;
+    }
+    setParseError('');
+    setDirectDownloadUrl(computedDownloadUrl);
+    setFetchingUrl(true);
+    try {
+      const res = await fetch(computedDownloadUrl, { redirect: 'follow' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) {
+        throw new Error('AUTH_HTML');
+      }
+      const buffer = await res.arrayBuffer();
+      setFileName('Google Sheets (.xlsx)');
+      parseWorkbookBuffer(buffer, 'Google Sheets');
+    } catch {
+      setParseError(
+        t(
+          'المتصفح منع الجلب المباشر من Google Sheets. اضغط زر «تنزيل ملف الإكسل كامل (.xlsx)» بالأسفل حتى ينزل عندك كل الدول بملف واحد، وبعدها ارفعه بالمربع الجوه.',
+          'Direct fetch was blocked by Google Sheets/CORS. Click "Download Full Excel (.xlsx)" below, then upload the downloaded file.'
+        )
+      );
+    } finally {
+      setFetchingUrl(false);
+    }
+  };
+
+  const handleCopyDownloadUrl = async () => {
+    if (!computedDownloadUrl) return;
+    try {
+      await navigator.clipboard.writeText(computedDownloadUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const handleFileChange = (file: File | null) => {
     if (!file) return;
     setParseError('');
+    setDirectDownloadUrl('');
     setFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const buffer = reader.result as ArrayBuffer;
-        const workbook = XLSX.read(buffer, { type: 'array' });
-        const packs: ParsedSheetPack[] = [];
-        const initialSelected: Record<string, boolean> = {};
-
-        for (const sheetName of workbook.SheetNames) {
-          if (isVisaSheetName(sheetName)) {
-            packs.push({
-              sheetName,
-              destination: sheetName,
-              items: [],
-              skippedAsVisa: true,
-            });
-            continue;
-          }
-          const ws = workbook.Sheets[sheetName];
-          const aoa = XLSX.utils.sheet_to_json<string[]>(ws, {
-            header: 1,
-            defval: '',
-            raw: false,
-          });
-          const destination = normalizeSheetDestination(
-            workbook.SheetNames.length === 1
-              ? file.name.replace(/\.(xlsx|xls|csv)$/i, '')
-              : sheetName
-          );
-          const items = parseRowsToGroups(aoa, destination, sheetName);
-          packs.push({
-            sheetName,
-            destination,
-            items,
-            skippedAsVisa: false,
-          });
-          if (items.length > 0) {
-            initialSelected[sheetName] = true;
-          }
-        }
-
-        setSheetPacks(packs);
-        setSelectedSheets(initialSelected);
-        if (packs.every((p) => p.items.length === 0)) {
-          setParseError(
-            t(
-              'لم يتم العثور على صفوف فنادق مطابقة في الملف. تأكد من رفع ملف الإكسل الأصلي (.xlsx) أو ملف CSV.',
-              'No matching hotel rows found. Make sure you upload the original .xlsx Excel workbook or CSV.'
-            )
-          );
-        }
+        parseWorkbookBuffer(reader.result as ArrayBuffer, file.name);
       } catch {
         setParseError(
           t('تعذّر قراءة الملف. تأكد أنه بصيغة Excel (.xlsx / .xls) أو CSV.', 'Could not read file. Use .xlsx, .xls, or .csv.')
@@ -441,6 +508,79 @@ export function GroupImportModal({
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {tab === 'workbook' ? (
             <div className="space-y-4">
+              {/* Direct Google Sheets Link Input */}
+              <div className="space-y-2.5 rounded-2xl border border-sky-200 bg-sky-50/70 p-4 dark:border-sky-900/60 dark:bg-sky-950/25">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-[#082653] dark:text-sky-200">
+                  <Link2 className="h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400" />
+                  <span>
+                    {t(
+                      'الصق رابط كوكل شيت (Google Sheets) مباشر هنا:',
+                      'Paste your Google Sheets link directly here:'
+                    )}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={sheetUrl}
+                    onChange={(e) => {
+                      setSheetUrl(e.target.value);
+                      setParseError('');
+                      setDirectDownloadUrl('');
+                    }}
+                    placeholder="https://docs.google.com/spreadsheets/d/..."
+                    className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs text-slate-800 outline-none transition focus:border-[#082653] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={fetchingUrl || !parsedSheetId}
+                    onClick={() => void handleFetchFromUrl()}
+                    className="brand-primary-bg inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold text-white transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {fetchingUrl ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Layers className="h-3.5 w-3.5" />
+                    )}
+                    <span>{t('جلب كل الدول', 'Fetch All Tabs')}</span>
+                  </button>
+                </div>
+
+                {computedDownloadUrl ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <a
+                      href={computedDownloadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-extrabold text-emerald-700 transition hover:bg-emerald-50 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{t('تنزيل ملف الإكسل كامل (.xlsx)', 'Download Full Excel (.xlsx)')}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDownloadUrl()}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>
+                        {copiedUrl
+                          ? t('تم نسخ رابط التنزيل', 'Download link copied')
+                          : t('نسخ رابط التنزيل', 'Copy download link')}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
+
+                <p className="text-[11px] leading-5 text-slate-600 dark:text-slate-400">
+                  {t(
+                    'مجرد تلصق الرابط يجهّزلك زر ينزّل كل الدول (اسطنبول، بيروت، دبي...) بملف إكسل واحد كامل.',
+                    'Pasting the link generates a 1-click download for all tabs as a single .xlsx workbook.'
+                  )}
+                </p>
+              </div>
+
               <input
                 ref={fileRef}
                 type="file"
@@ -468,8 +608,19 @@ export function GroupImportModal({
               </button>
 
               {parseError ? (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                  {parseError}
+                <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                  <div>{parseError}</div>
+                  {directDownloadUrl ? (
+                    <a
+                      href={directDownloadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-emerald-700"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{t('تنزيل ملف الإكسل كامل (.xlsx) الآن', 'Download Full Excel (.xlsx) Now')}</span>
+                    </a>
+                  ) : null}
                 </div>
               ) : null}
 
