@@ -87,10 +87,23 @@ function safeDocSlug(raw: string, fallback: string): string {
   return `${fallback}_${Math.abs(hash).toString(36).slice(0, 10)}`;
 }
 
-function extractGoogleSheetId(raw: string): string | null {
+function extractGoogleSheetInfo(raw: string): { id: string; accountPrefix: string } | null {
   const cleaned = raw.trim();
-  const match = cleaned.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
-  return match ? match[1] : null;
+  const match = cleaned.match(/\/spreadsheets(\/u\/\d+)?\/d\/([a-zA-Z0-9_-]+)/i);
+  if (match) {
+    return {
+      id: match[2],
+      accountPrefix: match[1] ?? '',
+    };
+  }
+  const fallback = cleaned.match(/\/d\/([a-zA-Z0-9_-]{20,})/i);
+  if (fallback) {
+    return { id: fallback[1], accountPrefix: '' };
+  }
+  if (/^[a-zA-Z0-9_-]{25,}$/.test(cleaned)) {
+    return { id: cleaned, accountPrefix: '' };
+  }
+  return null;
 }
 
 function appendCurrency(val: string): string {
@@ -301,9 +314,10 @@ export function GroupImportModal({
   const [parseError, setParseError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const parsedSheetId = useMemo(() => extractGoogleSheetId(sheetUrl), [sheetUrl]);
-  const computedDownloadUrl = parsedSheetId
-    ? `https://docs.google.com/spreadsheets/d/${parsedSheetId}/export?format=xlsx`
+  const parsedSheetInfo = useMemo(() => extractGoogleSheetInfo(sheetUrl), [sheetUrl]);
+  const parsedSheetId = parsedSheetInfo?.id ?? null;
+  const computedDownloadUrl = parsedSheetInfo
+    ? `https://docs.google.com/spreadsheets${parsedSheetInfo.accountPrefix}/d/${parsedSheetInfo.id}/export?format=xlsx`
     : '';
 
   const selectedItems = useMemo(() => {
@@ -521,7 +535,8 @@ export function GroupImportModal({
                 </div>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <input
-                    type="url"
+                    type="text"
+                    inputMode="url"
                     dir="ltr"
                     value={sheetUrl}
                     onChange={(e) => {
