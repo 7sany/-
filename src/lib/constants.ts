@@ -425,14 +425,8 @@ export function formatVisaTextForAudience(
   const en = options?.lang === 'en';
   const formatPriceLine = (raw: string, fallback = '—') => {
     if (!raw) return fallback;
-    if (rate > 0) {
-      const amount = parseUsdAmount(raw);
-      if (amount !== null) {
-        const iqd = formatIqdFromUsd(amount, rate, en ? 'en' : 'ar');
-        return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
-      }
-    }
-    return raw;
+    const res = formatPriceForDisplay(raw, currency, rate, fallback, en ? 'en' : 'ar');
+    return res.secondary ? `${res.primary} (${res.secondary})` : res.primary;
   };
 
   const lines = [v.name, `${en ? 'Country' : 'الدولة'}: ${v.country || '—'}`];
@@ -621,8 +615,22 @@ export function parseUsdAmount(raw: string): number | null {
   const matches = normalized.replace(/,/g, '').match(/\d+(?:\.\d+)?/g);
   if (!matches || matches.length !== 1) return null;
   const val = Number.parseFloat(matches[0]);
-  if (!Number.isFinite(val) || val < 0 || val > 1000000) return null;
+  if (!Number.isFinite(val) || val < 0 || val > 50000000) return null;
   return val;
+}
+
+export function detectPriceCurrency(raw: string): CurrencyMode | null {
+  const normalized = normalizeArabicDigits(raw).trim();
+  if (!normalized) return null;
+  // Check explicit currency markers first
+  if (/د\.?\s*ع|دينار|عراقي|\biqd\b/i.test(normalized)) return 'IQD';
+  if (/\$|دولار|\busd\b/i.test(normalized)) return 'USD';
+  // Heuristic for unmarked numbers: travel packages >= 25,000 are IQD, smaller are USD
+  const numeric = parseUsdAmount(normalized);
+  if (numeric !== null && numeric > 0) {
+    return numeric >= 25000 ? 'IQD' : 'USD';
+  }
+  return null;
 }
 
 export function formatIqdNumber(amount: number): string {
@@ -638,26 +646,52 @@ export function formatIqdFromUsd(
   return `${formatIqdNumber(amountUsd * ratePerUsd)} ${lang === 'en' ? 'IQD' : 'د.ع'}`;
 }
 
+export function formatUsdFromAmount(amountUsd: number): string {
+  const rounded = Math.round(amountUsd);
+  return `${rounded.toLocaleString('en-US')}$`;
+}
+
 export function formatPriceForDisplay(
   raw: string,
   currency: CurrencyMode,
   exchangeRate: number,
   fallback = '—',
   lang: 'ar' | 'en' = 'ar'
-): { primary: string; secondary: string | null } {
+): { primary: string; secondary: string | null; detectedCurrency?: CurrencyMode | null } {
   const trimmed = raw.trim();
-  if (!trimmed) return { primary: fallback, secondary: null };
-  if (exchangeRate > 0) {
-    const amount = parseUsdAmount(trimmed);
-    if (amount !== null) {
-      const iqd = formatIqdFromUsd(amount, exchangeRate, lang);
-      if (currency === 'IQD') {
-        return { primary: iqd, secondary: trimmed };
+  if (!trimmed) return { primary: fallback, secondary: null, detectedCurrency: null };
+
+  const detected = detectPriceCurrency(trimmed);
+  const amount = parseUsdAmount(trimmed);
+
+  // If numeric and currency detected, normalize display cleanly
+  if (amount !== null && detected) {
+    const iqdLabel = `${formatIqdNumber(amount)} ${lang === 'en' ? 'IQD' : 'د.ع'}`;
+    const usdLabel = formatUsdFromAmount(amount);
+
+    if (detected === 'IQD') {
+      if (exchangeRate > 0) {
+        const convertedUsd = formatUsdFromAmount(amount / exchangeRate);
+        if (currency === 'USD') {
+          return { primary: convertedUsd, secondary: iqdLabel, detectedCurrency: 'IQD' };
+        }
+        return { primary: iqdLabel, secondary: convertedUsd, detectedCurrency: 'IQD' };
       }
-      return { primary: trimmed, secondary: iqd };
+      return { primary: iqdLabel, secondary: null, detectedCurrency: 'IQD' };
     }
+
+    // detected === 'USD'
+    if (exchangeRate > 0) {
+      const convertedIqd = formatIqdFromUsd(amount, exchangeRate, lang);
+      if (currency === 'IQD') {
+        return { primary: convertedIqd, secondary: usdLabel, detectedCurrency: 'USD' };
+      }
+      return { primary: usdLabel, secondary: convertedIqd, detectedCurrency: 'USD' };
+    }
+    return { primary: usdLabel, secondary: null, detectedCurrency: 'USD' };
   }
-  return { primary: trimmed, secondary: null };
+
+  return { primary: trimmed, secondary: null, detectedCurrency: detected };
 }
 
 export function getStoredCurrency(): CurrencyMode {
@@ -854,14 +888,8 @@ export function formatGroupTextForAudience(
   const en = options?.lang === 'en';
   const fmt = (raw: string, fallback = '—') => {
     if (!raw) return fallback;
-    if (rate > 0) {
-      const amount = parseUsdAmount(raw);
-      if (amount !== null) {
-        const iqd = formatIqdFromUsd(amount, rate, en ? 'en' : 'ar');
-        return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
-      }
-    }
-    return raw;
+    const res = formatPriceForDisplay(raw, currency, rate, fallback, en ? 'en' : 'ar');
+    return res.secondary ? `${res.primary} (${res.secondary})` : res.primary;
   };
 
   const lines = [g.title];
@@ -920,14 +948,8 @@ export function formatFlightTextForAudience(
   const passengers = options?.passengers ?? 1;
   const fmt = (raw: string, fallback = '—') => {
     if (!raw) return fallback;
-    if (rate > 0) {
-      const amount = parseUsdAmount(raw);
-      if (amount !== null) {
-        const iqd = formatIqdFromUsd(amount, rate, en ? 'en' : 'ar');
-        return currency === 'IQD' ? `${iqd} (${raw})` : `${raw} (${iqd})`;
-      }
-    }
-    return raw;
+    const res = formatPriceForDisplay(raw, currency, rate, fallback, en ? 'en' : 'ar');
+    return res.secondary ? `${res.primary} (${res.secondary})` : res.primary;
   };
 
   const lines: string[] = [];

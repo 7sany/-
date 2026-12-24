@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { CheckCircle2, Copy, Download, FileSpreadsheet, Layers, Link2, Loader2, Upload, X } from 'lucide-react';
 import type { BrandingSettings } from '../lib/constants';
+import { GROUP_SOURCES, getGroupSourceMeta, type GroupSourceId } from '../lib/groupsHierarchy';
 import { ISTANBUL_GROUPS_SEED, type SeededGroupItem } from '../lib/istanbulGroupsSeed';
 import { useLanguage } from '../lib/i18n';
 
@@ -9,6 +10,7 @@ interface GroupImportModalProps {
   open: boolean;
   branding: BrandingSettings;
   importing: boolean;
+  defaultSource?: GroupSourceId;
   onClose: () => void;
   onImport: (items: SeededGroupItem[]) => Promise<void>;
 }
@@ -109,10 +111,11 @@ function extractGoogleSheetInfo(raw: string): { id: string; accountPrefix: strin
 function appendCurrency(val: string): string {
   const v = val.trim();
   if (!v) return '';
-  if (/[$€د.عiqdusd]/i.test(v)) return v;
+  // Explicit currency marker already present
+  if (/\$|€|د\.?\s*ع|دينار|عراقي|\biqd\b|\busd\b/i.test(v)) return v;
   const numeric = Number(v.replace(/,/g, ''));
-  if (!Number.isNaN(numeric) && numeric >= 10000) {
-    return `${v} د.ع`;
+  if (!Number.isNaN(numeric) && numeric > 0) {
+    return numeric >= 25000 ? `${v} د.ع` : `${v}$`;
   }
   return v;
 }
@@ -193,10 +196,11 @@ function parseRowsToGroups(
     }
 
     const hotelRaw = cleanWs(r[colHotelIdx] ?? '');
-    if (hotelRaw && !/@/.test(hotelRaw) && !/للتثبيت الرجاء/.test(hotelRaw)) {
+    const hotelTrim = hotelRaw.replace(/^[-–—._\s]+$/, '').trim();
+    if (hotelTrim && !/@/.test(hotelTrim) && !/للتثبيت الرجاء/.test(hotelTrim)) {
       if (current) buckets.push(current);
       current = {
-        hotelLines: hotelRaw.split('\n').map((ln) => fixTypos(ln)),
+        hotelLines: hotelTrim.split('\n').map((ln) => fixTypos(ln)),
         flight: currentFlight,
         notes: fixTypos(cleanWs(r[colNotesIdx] ?? '')),
         packages: [],
@@ -299,10 +303,12 @@ export function GroupImportModal({
   open,
   branding,
   importing,
+  defaultSource = 'safari',
   onClose,
   onImport,
 }: GroupImportModalProps) {
   const { t } = useLanguage();
+  const [source, setSource] = useState<GroupSourceId>(defaultSource);
   const [tab, setTab] = useState<'workbook' | 'istanbul'>('workbook');
   const [fileName, setFileName] = useState('');
   const [sheetUrl, setSheetUrl] = useState('');
@@ -314,6 +320,14 @@ export function GroupImportModal({
   const [parseError, setParseError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const sourceMeta = getGroupSourceMeta(source);
+
+  useEffect(() => {
+    if (open) {
+      setSource(defaultSource);
+    }
+  }, [open, defaultSource]);
+
   const parsedSheetInfo = useMemo(() => extractGoogleSheetInfo(sheetUrl), [sheetUrl]);
   const parsedSheetId = parsedSheetInfo?.id ?? null;
   const computedDownloadUrl = parsedSheetInfo
@@ -324,11 +338,18 @@ export function GroupImportModal({
     const all: SeededGroupItem[] = [];
     for (const pack of sheetPacks) {
       if (!pack.skippedAsVisa && selectedSheets[pack.sheetName]) {
-        all.push(...pack.items);
+        for (const item of pack.items) {
+          // Ensure ID uniquely matches chosen Excel source so Safari & Al-Nokhba never overwrite each other
+          const baseSlug = item.id.replace(/^grp_(safari_|nokhba_)?/, '');
+          all.push({
+            ...item,
+            id: `${sourceMeta.idPrefix}${baseSlug}`.slice(0, 64),
+          });
+        }
       }
     }
     return all;
-  }, [selectedSheets, sheetPacks]);
+  }, [selectedSheets, sheetPacks, sourceMeta.idPrefix]);
 
   if (!open) return null;
 
@@ -486,25 +507,47 @@ export function GroupImportModal({
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="border-b border-slate-200 bg-slate-50 px-5 py-2.5 dark:border-slate-800 dark:bg-slate-900/60">
-          <div className="inline-flex rounded-xl bg-slate-200/70 p-1 dark:bg-slate-800">
+        {/* Source Picker + Tabs */}
+        <div className="flex flex-col gap-2.5 border-b border-slate-200 bg-slate-50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900/60">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">
+              {t('اسم ملف الإكسل:', 'Excel Source:')}
+            </span>
+            <div className="inline-flex rounded-xl bg-slate-200/80 p-1 dark:bg-slate-800">
+              {GROUP_SOURCES.map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => setSource(src.id)}
+                  className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-extrabold transition ${
+                    source === src.id
+                      ? 'brand-primary-bg text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  {t(src.labelAr, src.labelEn)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="inline-flex self-start rounded-xl bg-slate-200/70 p-1 sm:self-auto dark:bg-slate-800">
             <button
               type="button"
               onClick={() => setTab('workbook')}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-bold transition ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                 tab === 'workbook'
                   ? 'bg-white text-[#082653] shadow-xs dark:bg-[#101c30] dark:text-white'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              <span>{t('رفع ملف الإكسل (.xlsx) بكل الدول', 'Upload Full .xlsx Workbook')}</span>
+              <span>{t('رفع إكسل (.xlsx)', 'Upload .xlsx')}</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('istanbul')}
-              className={`cursor-pointer rounded-lg px-4 py-1.5 text-xs font-bold transition ${
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                 tab === 'istanbul'
                   ? 'bg-white text-[#082653] shadow-xs dark:bg-[#101c30] dark:text-white'
                   : 'text-slate-600 dark:text-slate-400'
@@ -790,7 +833,10 @@ export function GroupImportModal({
               <span>
                 {importing
                   ? t('جارٍ الاستيراد...', 'Importing...')
-                  : t(`استيراد ${selectedItems.length} كروب من كل الدول المختارة`, `Import ${selectedItems.length} Groups`)}
+                  : t(
+                      `استيراد ${selectedItems.length} كروب إلى «${sourceMeta.labelAr}»`,
+                      `Import ${selectedItems.length} groups to ${sourceMeta.labelEn}`
+                    )}
               </span>
             </button>
           )}

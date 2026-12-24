@@ -103,6 +103,7 @@ import { FlightFormModal } from './components/FlightFormModal';
 import { FlightsSection } from './components/FlightsSection';
 import { GroupFormModal } from './components/GroupFormModal';
 import { GroupImportModal } from './components/GroupImportModal';
+import type { GroupSourceId } from './lib/groupsHierarchy';
 import { GroupsSection } from './components/GroupsSection';
 import type { SeededGroupItem } from './lib/istanbulGroupsSeed';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -190,6 +191,7 @@ export default function App() {
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<GroupRecord | null>(null);
   const [deletingGroup, setDeletingGroup] = useState(false);
   const [groupImportOpen, setGroupImportOpen] = useState(false);
+  const [groupImportSource, setGroupImportSource] = useState<GroupSourceId>('safari');
   const [importingGroups, setImportingGroups] = useState(false);
 
   const [publicFlights, setPublicFlights] = useState<FlightRecord[]>([]);
@@ -813,7 +815,7 @@ export default function App() {
   // Live Firestore listener for public group tours catalog (ZERO pricing)
   useEffect(() => {
     const groupsPath = 'groups';
-    const q = query(collection(db, groupsPath), limit(300));
+    const q = query(collection(db, groupsPath), limit(1000));
     const unsubscribe = onSnapshot(
       q,
       (snap) => {
@@ -867,7 +869,7 @@ export default function App() {
 
     if (effectiveRole === 'admin') {
       const unsub = onSnapshot(
-        query(collection(db, 'groups_admin_prices'), limit(300)),
+        query(collection(db, 'groups_admin_prices'), limit(1000)),
         (snap) => {
           const map: Record<string, GroupAdminPriceEntry> = {};
           for (const d of snap.docs) {
@@ -896,7 +898,7 @@ export default function App() {
 
     if (effectiveRole === 'company') {
       const unsub = onSnapshot(
-        query(collection(db, 'groups_company_prices'), limit(300)),
+        query(collection(db, 'groups_company_prices'), limit(1000)),
         (snap) => {
           const map: Record<string, GroupCompanyPriceEntry> = {};
           for (const d of snap.docs) {
@@ -922,7 +924,7 @@ export default function App() {
 
     if (effectiveRole === 'traveler') {
       const unsub = onSnapshot(
-        query(collection(db, 'groups_traveler_prices'), limit(300)),
+        query(collection(db, 'groups_traveler_prices'), limit(1000)),
         (snap) => {
           const map: Record<string, GroupTravelerPriceEntry> = {};
           for (const d of snap.docs) {
@@ -1974,7 +1976,7 @@ export default function App() {
     setImportingGroups(true);
     try {
       const existingIds = new Set(publicGroups.map((g) => g.id));
-      const allItems = items.slice(0, 300);
+      const allItems = items.slice(0, 500);
       const chunkSize = 60;
       for (let i = 0; i < allItems.length; i += chunkSize) {
         const chunk = allItems.slice(i, i + chunkSize);
@@ -2678,7 +2680,10 @@ export default function App() {
               setEditingGroup(null);
               setGroupModalOpen(true);
             }}
-            onOpenImport={() => setGroupImportOpen(true)}
+            onOpenImport={(preferredSource) => {
+              setGroupImportSource(preferredSource ?? 'safari');
+              setGroupImportOpen(true);
+            }}
             onEditGroup={(group) => {
               setEditingGroup(group);
               setGroupModalOpen(true);
@@ -3415,9 +3420,11 @@ export default function App() {
       />
 
       <GroupImportModal
+        key={groupImportSource}
         open={groupImportOpen}
         branding={branding}
         importing={importingGroups}
+        defaultSource={groupImportSource}
         onClose={() => setGroupImportOpen(false)}
         onImport={handleImportGroups}
       />
