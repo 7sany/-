@@ -103,7 +103,7 @@ import { FlightFormModal } from './components/FlightFormModal';
 import { FlightsSection } from './components/FlightsSection';
 import { GroupFormModal } from './components/GroupFormModal';
 import { GroupImportModal } from './components/GroupImportModal';
-import type { GroupSourceId } from './lib/groupsHierarchy';
+import { isNonGroupNoise, type GroupSourceId } from './lib/groupsHierarchy';
 import { GroupsSection } from './components/GroupsSection';
 import type { SeededGroupItem } from './lib/istanbulGroupsSeed';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -190,6 +190,7 @@ export default function App() {
   const [savingGroup, setSavingGroup] = useState(false);
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<GroupRecord | null>(null);
   const [deletingGroup, setDeletingGroup] = useState(false);
+  const [bulkDeleteTarget, setBulkDeleteTarget] = useState<{ ids: string[]; label: string } | null>(null);
   const [groupImportOpen, setGroupImportOpen] = useState(false);
   const [groupImportSource, setGroupImportSource] = useState<GroupSourceId>('safari');
   const [importingGroups, setImportingGroups] = useState(false);
@@ -1970,6 +1971,42 @@ export default function App() {
     }
   };
 
+  const handleConfirmBulkDeleteGroups = async () => {
+    if (!bulkDeleteTarget || !isAdmin || bulkDeleteTarget.ids.length === 0) return;
+    setDeletingGroup(true);
+    try {
+      const ids = bulkDeleteTarget.ids;
+      const chunkSize = 80; // 80 * 4 = 320 deletes per batch (safely under 500)
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        for (const id of chunk) {
+          batch.delete(doc(db, 'groups', id));
+          batch.delete(doc(db, 'groups_admin_prices', id));
+          batch.delete(doc(db, 'groups_company_prices', id));
+          batch.delete(doc(db, 'groups_traveler_prices', id));
+        }
+        await batch.commit();
+      }
+      setBulkDeleteTarget(null);
+      showToast(
+        t(
+          `تم حذف ${ids.length} صف بنجاح وتنظيف قائمة الكروبات.`,
+          `Deleted ${ids.length} non-group rows successfully.`
+        )
+      );
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
+      try {
+        handleFirestoreError(error, OperationType.DELETE, 'groups');
+      } catch {
+        // Logged
+      }
+    } finally {
+      setDeletingGroup(false);
+    }
+  };
+
   const handleImportGroups = async (items: SeededGroupItem[]) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin || items.length === 0) return;
@@ -2601,7 +2638,7 @@ export default function App() {
               { id: 'flights' as ServiceCategory, label: t('الطيران', 'Flights'), sub: t(`${flights.length} رحلة`, `${flights.length} flights`), Icon: Plane },
               { id: 'hotels' as ServiceCategory, label: t('الفنادق', 'Hotels'), sub: t('إقامة وحجوزات', 'Stays & Bookings'), Icon: Hotel },
               { id: 'visa' as ServiceCategory, label: t('الفيزا', 'Visas'), sub: t(`${visas.length} متاحة`, `${visas.length} available`), Icon: FileText },
-              { id: 'groups' as ServiceCategory, label: t('الكروبات', 'Groups'), sub: t(`${groups.length} متاحة`, `${groups.length} available`), Icon: Compass },
+              { id: 'groups' as ServiceCategory, label: t('الكروبات', 'Groups'), sub: t(`${groups.filter((g) => !isNonGroupNoise(g)).length} متاحة`, `${groups.filter((g) => !isNonGroupNoise(g)).length} available`), Icon: Compass },
               ...(canViewCommissions
                 ? [
                     {
@@ -2689,6 +2726,7 @@ export default function App() {
               setGroupModalOpen(true);
             }}
             onDeleteGroup={(group) => setDeleteGroupTarget(group)}
+            onBulkDeleteGroups={(ids, label) => setBulkDeleteTarget({ ids, label })}
             onSignIn={handleSignIn}
             onNotify={showToast}
           />
@@ -3442,6 +3480,23 @@ export default function App() {
         busy={deletingGroup}
         onConfirm={handleConfirmDeleteGroup}
         onCancel={() => setDeleteGroupTarget(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(bulkDeleteTarget)}
+        title={t('تنظيف الكروبات', 'Clean Up Groups')}
+        message={t(
+          `هل أنت متأكد من حذف ${bulkDeleteTarget?.label || ''}؟ لن يتأثر أي كروب سياحي حقيقي.`,
+          `Delete ${bulkDeleteTarget?.label || ''}? Real tour groups will not be affected.`
+        )}
+        confirmLabel={t('نعم، نظّفها الآن', 'Yes, Clean Up')}
+        cancelLabel={t('إلغاء', 'Cancel')}
+        destructive
+        busy={deletingGroup}
+        onConfirm={() => void handleConfirmBulkDeleteGroups()}
+        onCancel={() => {
+          if (!deletingGroup) setBulkDeleteTarget(null);
+        }}
       />
 
       <FlightFormModal

@@ -69,6 +69,19 @@ export function hasNewYearTag(text: string): boolean {
   );
 }
 
+export function isNonGroupNoise(g: GroupRecord): boolean {
+  const dest = normalizeCleanText(g.destination || '');
+  const title = normalizeCleanText(g.title || '');
+  const combined = `${dest} ${title}`;
+  if (!dest || dest === '.' || dest === '-' || dest === '—') return true;
+  if (/(عمولات|عموله|تامين صحي|التامين الصحي|كودات|قديم|ارشيف)/.test(combined)) return true;
+  const settle = normalizeCleanText(g.settlement || '');
+  const sell = normalizeCleanText(g.selling || '');
+  if (settle === 'تسديد' && !sell) return true;
+  if (sell === 'مبيع' || sell === 'البيع') return true;
+  return false;
+}
+
 export function classifyGroupCategory(g: GroupRecord): ClassifiedGroup {
   const source = detectGroupSource(g.id);
   const destRaw = (g.destination || '').trim();
@@ -84,19 +97,16 @@ export function classifyGroupCategory(g: GroupRecord): ClassifiedGroup {
     displayTitle = cleanHotel || destRaw.replace(/^[-–._\s]+$/, '').trim() || 'كروب سياحي';
   }
 
-  // Archive / junk sheet names
-  if (
-    dest === '' ||
-    dest === '.' ||
-    dest === '-' ||
-    dest === 'قديم' ||
-    dest.includes('قديم') ||
-    dest.includes('ارشيف')
-  ) {
+  // Non-group sheets (Commissions, Insurance, Old/Archive, junk ".") BEFORE country matching
+  if (isNonGroupNoise(g)) {
+    let sub = 'غير مصنف';
+    if (combined.includes('عمول')) sub = 'عمولات طيران';
+    else if (combined.includes('تامين')) sub = 'تأمين صحي';
+    else if (combined.includes('قديم') || combined.includes('ارشيف')) sub = 'قديم';
     return {
       source,
       country: 'أرشيف وأخرى',
-      subCategory: dest.includes('قديم') ? 'قديم' : 'غير مصنف',
+      subCategory: sub,
       displayTitle,
       isArchive: true,
     };

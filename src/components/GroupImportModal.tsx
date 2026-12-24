@@ -69,9 +69,15 @@ function normalizeSheetDestination(sheetName: string): string {
   return s || 'كروبات سياحية';
 }
 
-function isVisaSheetName(sheetName: string): boolean {
-  const low = sheetName.trim().toLowerCase();
-  return /(فيزا|فيز|تأشير|تاشير|visa|e-visa|evisa)/i.test(low);
+function getIgnoredSheetReason(sheetName: string): string | null {
+  const s = sheetName.trim();
+  const low = s.toLowerCase();
+  if (!s || /^[-–._\s]+$/.test(s)) return 'صفحة فارغة';
+  if (/(فيزا|فيز|تأشير|تاشير|visa|e-visa|evisa)/i.test(low)) return 'فيزا (تجاهل تلقائي)';
+  if (/(عمول|commission)/i.test(low)) return 'عمولات (تجاهل تلقائي)';
+  if (/(تأمين|تامين|insurance)/i.test(low)) return 'تأمين صحي (تجاهل تلقائي)';
+  if (/(قديم|أرشيف|ارشيف|archive|old)/i.test(low)) return 'قديم (تجاهل تلقائي)';
+  return null;
 }
 
 function safeDocSlug(raw: string, fallback: string): string {
@@ -210,9 +216,14 @@ function parseRowsToGroups(
     const daysRaw = fixTypos(cleanInline(r[colDaysIdx] ?? ''));
     const sellRaw = cleanInline(r[colSellIdx] ?? '');
     const settleRaw = cleanInline(r[colSettleIdx] ?? '');
-    if (current && (daysRaw || sellRaw || settleRaw)) {
-      // Avoid duplicating a blank header-like row
-      if (daysRaw || (sellRaw && !sellRaw.includes('البيع'))) {
+    const isHeaderEcho =
+      settleRaw === 'تسديد' ||
+      settleRaw === 'التسديد' ||
+      sellRaw === 'مبيع' ||
+      sellRaw === 'البيع' ||
+      sellRaw === 'المبيع';
+    if (current && !isHeaderEcho && (daysRaw || sellRaw || settleRaw)) {
+      if (daysRaw || sellRaw || settleRaw) {
         current.packages.push({
           days: daysRaw || 'الباقة الأساسية',
           sell: sellRaw,
@@ -359,10 +370,11 @@ export function GroupImportModal({
     const initialSelected: Record<string, boolean> = {};
 
     for (const sheetName of workbook.SheetNames) {
-      if (isVisaSheetName(sheetName)) {
+      const ignoredReason = getIgnoredSheetReason(sheetName);
+      if (ignoredReason) {
         packs.push({
           sheetName,
-          destination: sheetName,
+          destination: ignoredReason,
           items: [],
           skippedAsVisa: true,
         });
@@ -700,7 +712,7 @@ export function GroupImportModal({
                           >
                             <span>{pack.sheetName}</span>
                             <span className="no-underline text-[10px] font-bold">
-                              {t('تم تجاهل الفيزا', 'Visa ignored')}
+                              {pack.destination}
                             </span>
                           </div>
                         );
