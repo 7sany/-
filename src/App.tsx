@@ -102,7 +102,9 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { FlightFormModal } from './components/FlightFormModal';
 import { FlightsSection } from './components/FlightsSection';
 import { GroupFormModal } from './components/GroupFormModal';
+import { GroupImportModal } from './components/GroupImportModal';
 import { GroupsSection } from './components/GroupsSection';
+import type { SeededGroupItem } from './lib/istanbulGroupsSeed';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ServiceSectionPlaceholder } from './components/ServiceSectionPlaceholder';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
@@ -187,6 +189,8 @@ export default function App() {
   const [savingGroup, setSavingGroup] = useState(false);
   const [deleteGroupTarget, setDeleteGroupTarget] = useState<GroupRecord | null>(null);
   const [deletingGroup, setDeletingGroup] = useState(false);
+  const [groupImportOpen, setGroupImportOpen] = useState(false);
+  const [importingGroups, setImportingGroups] = useState(false);
 
   const [publicFlights, setPublicFlights] = useState<FlightRecord[]>([]);
   const [flightAdminPrices, setFlightAdminPrices] = useState<Record<string, FlightAdminPriceEntry>>({});
@@ -1964,6 +1968,68 @@ export default function App() {
     }
   };
 
+  const handleImportGroups = async (items: SeededGroupItem[]) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !isAdmin || items.length === 0) return;
+    setImportingGroups(true);
+    try {
+      const existingIds = new Set(publicGroups.map((g) => g.id));
+      const slice = items.slice(0, 60);
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        const { id, ...fields } = item;
+        const { publicData, adminPrice, companyPrice, travelerPrice } = splitGroupPayload(fields);
+        const publicRef = doc(db, 'groups', id);
+        if (existingIds.has(id)) {
+          batch.update(publicRef, {
+            ...publicData,
+            updatedBy: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(publicRef, {
+            ...publicData,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        batch.set(doc(db, 'groups_admin_prices', id), {
+          ...adminPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'groups_company_prices', id), {
+          ...companyPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'groups_traveler_prices', id), {
+          ...travelerPrice,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      setGroupImportOpen(false);
+      showToast(
+        t(
+          `تم استيراد ${slice.length} كروب بنجاح في قسم الكروبات.`,
+          `Imported ${slice.length} tour groups successfully.`
+        )
+      );
+    } catch (error) {
+      showToast(extractFriendlyErrorMessage(error, lang), 'error');
+      try {
+        handleFirestoreError(error, OperationType.WRITE, 'groups');
+      } catch {
+        // Logged
+      }
+    } finally {
+      setImportingGroups(false);
+    }
+  };
+
   const handleSaveFlight = async (fields: FlightFields) => {
     const uid = auth.currentUser?.uid;
     if (!uid || !isAdmin) {
@@ -2608,6 +2674,7 @@ export default function App() {
               setEditingGroup(null);
               setGroupModalOpen(true);
             }}
+            onOpenImport={() => setGroupImportOpen(true)}
             onEditGroup={(group) => {
               setEditingGroup(group);
               setGroupModalOpen(true);
@@ -3341,6 +3408,14 @@ export default function App() {
           setEditingGroup(null);
         }}
         onSave={handleSaveGroup}
+      />
+
+      <GroupImportModal
+        open={groupImportOpen}
+        branding={branding}
+        importing={importingGroups}
+        onClose={() => setGroupImportOpen(false)}
+        onImport={handleImportGroups}
       />
 
       <ConfirmModal

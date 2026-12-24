@@ -8,6 +8,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  FileSpreadsheet,
   Hotel,
   Lock,
   LogIn,
@@ -44,6 +45,7 @@ interface GroupsSectionProps {
   currencyMode: CurrencyMode;
   onChangeCurrency: (mode: CurrencyMode) => void;
   onAddGroup: () => void;
+  onOpenImport?: () => void;
   onEditGroup: (group: GroupRecord) => void;
   onDeleteGroup: (group: GroupRecord) => void;
   onSignIn: () => void;
@@ -61,6 +63,7 @@ export function GroupsSection({
   currencyMode,
   onChangeCurrency,
   onAddGroup,
+  onOpenImport,
   onEditGroup,
   onDeleteGroup,
   onSignIn,
@@ -132,15 +135,27 @@ export function GroupsSection({
 
         <div className="flex shrink-0 items-center gap-2">
           {isAdmin ? (
-            <button
-              type="button"
-              onClick={onAddGroup}
-              className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 py-3 text-sm font-bold transition hover:opacity-90 sm:flex-initial"
-              style={{ backgroundColor: branding.accentColor, color: accentTextColor }}
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              <span>{t('إضافة كروب', 'Add Group')}</span>
-            </button>
+            <>
+              {onOpenImport ? (
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-[#082653] transition hover:bg-slate-50 sm:flex-initial dark:border-slate-700 dark:bg-[#101c30] dark:text-sky-300 dark:hover:bg-slate-800"
+                >
+                  <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                  <span>{t('استيراد إكسل', 'Import Excel')}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onAddGroup}
+                className="inline-flex flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 py-3 text-sm font-bold transition hover:opacity-90 sm:flex-initial"
+                style={{ backgroundColor: branding.accentColor, color: accentTextColor }}
+              >
+                <Plus className="h-4 w-4 shrink-0" />
+                <span>{t('إضافة كروب', 'Add Group')}</span>
+              </button>
+            </>
           ) : !hasUser ? (
             <button
               type="button"
