@@ -813,7 +813,7 @@ export default function App() {
   // Live Firestore listener for public group tours catalog (ZERO pricing)
   useEffect(() => {
     const groupsPath = 'groups';
-    const q = query(collection(db, groupsPath), limit(100));
+    const q = query(collection(db, groupsPath), limit(300));
     const unsubscribe = onSnapshot(
       q,
       (snap) => {
@@ -867,7 +867,7 @@ export default function App() {
 
     if (effectiveRole === 'admin') {
       const unsub = onSnapshot(
-        query(collection(db, 'groups_admin_prices'), limit(100)),
+        query(collection(db, 'groups_admin_prices'), limit(300)),
         (snap) => {
           const map: Record<string, GroupAdminPriceEntry> = {};
           for (const d of snap.docs) {
@@ -896,7 +896,7 @@ export default function App() {
 
     if (effectiveRole === 'company') {
       const unsub = onSnapshot(
-        query(collection(db, 'groups_company_prices'), limit(100)),
+        query(collection(db, 'groups_company_prices'), limit(300)),
         (snap) => {
           const map: Record<string, GroupCompanyPriceEntry> = {};
           for (const d of snap.docs) {
@@ -922,7 +922,7 @@ export default function App() {
 
     if (effectiveRole === 'traveler') {
       const unsub = onSnapshot(
-        query(collection(db, 'groups_traveler_prices'), limit(100)),
+        query(collection(db, 'groups_traveler_prices'), limit(300)),
         (snap) => {
           const map: Record<string, GroupTravelerPriceEntry> = {};
           for (const d of snap.docs) {
@@ -1974,48 +1974,52 @@ export default function App() {
     setImportingGroups(true);
     try {
       const existingIds = new Set(publicGroups.map((g) => g.id));
-      const slice = items.slice(0, 60);
-      const batch = writeBatch(db);
-      for (const item of slice) {
-        const { id, ...fields } = item;
-        const { publicData, adminPrice, companyPrice, travelerPrice } = splitGroupPayload(fields);
-        const publicRef = doc(db, 'groups', id);
-        if (existingIds.has(id)) {
-          batch.update(publicRef, {
-            ...publicData,
+      const allItems = items.slice(0, 300);
+      const chunkSize = 60;
+      for (let i = 0; i < allItems.length; i += chunkSize) {
+        const chunk = allItems.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          const { id, ...fields } = item;
+          const { publicData, adminPrice, companyPrice, travelerPrice } = splitGroupPayload(fields);
+          const publicRef = doc(db, 'groups', id);
+          if (existingIds.has(id)) {
+            batch.update(publicRef, {
+              ...publicData,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(publicRef, {
+              ...publicData,
+              updatedBy: uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          batch.set(doc(db, 'groups_admin_prices', id), {
+            ...adminPrice,
             updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
-        } else {
-          batch.set(publicRef, {
-            ...publicData,
+          batch.set(doc(db, 'groups_company_prices', id), {
+            ...companyPrice,
             updatedBy: uid,
-            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'groups_traveler_prices', id), {
+            ...travelerPrice,
+            updatedBy: uid,
             updatedAt: serverTimestamp(),
           });
         }
-        batch.set(doc(db, 'groups_admin_prices', id), {
-          ...adminPrice,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'groups_company_prices', id), {
-          ...companyPrice,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'groups_traveler_prices', id), {
-          ...travelerPrice,
-          updatedBy: uid,
-          updatedAt: serverTimestamp(),
-        });
+        await batch.commit();
       }
-      await batch.commit();
       setGroupImportOpen(false);
       showToast(
         t(
-          `تم استيراد ${slice.length} كروب بنجاح في قسم الكروبات.`,
-          `Imported ${slice.length} tour groups successfully.`
+          `تم استيراد ${allItems.length} كروب بنجاح في قسم الكروبات.`,
+          `Imported ${allItems.length} tour groups successfully.`
         )
       );
     } catch (error) {

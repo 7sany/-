@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, Upload, X } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { CheckCircle2, FileSpreadsheet, Layers, Upload, X } from 'lucide-react';
 import type { BrandingSettings } from '../lib/constants';
 import { ISTANBUL_GROUPS_SEED, type SeededGroupItem } from '../lib/istanbulGroupsSeed';
 import { useLanguage } from '../lib/i18n';
@@ -12,53 +13,15 @@ interface GroupImportModalProps {
   onImport: (items: SeededGroupItem[]) => Promise<void>;
 }
 
-function parseCsvRows(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        cell += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        cell += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\r' && next === '\n') {
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-      i += 1;
-    } else if (ch === '\n' || ch === '\r') {
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else {
-      cell += ch;
-    }
-  }
-  if (cell.length > 0 || row.length > 0) {
-    row.push(cell);
-    rows.push(row);
-  }
-  return rows;
+interface ParsedSheetPack {
+  sheetName: string;
+  destination: string;
+  items: SeededGroupItem[];
+  skippedAsVisa: boolean;
 }
 
-function cleanWs(val: string): string {
-  return val
+function cleanWs(val: unknown): string {
+  return String(val ?? '')
     .replace(/[\u2066\u2069\u200e\u200f\r]/g, '')
     .split('\n')
     .map((ln) => ln.replace(/[ \t]+/g, ' ').trim())
@@ -66,7 +29,7 @@ function cleanWs(val: string): string {
     .join('\n');
 }
 
-function cleanInline(val: string): string {
+function cleanInline(val: unknown): string {
   return cleanWs(val).replace(/\s+/g, ' ').trim();
 }
 
@@ -83,53 +46,100 @@ function fixTypos(s: string): string {
     .replace(/Holidy in/g, 'Holiday Inn');
 }
 
-function slugId(input: string, fallbackIdx: number): string {
-  const cleaned = input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 40);
-  return cleaned || `grp_${fallbackIdx}`;
+function normalizeSheetDestination(sheetName: string): string {
+  const s = sheetName.trim();
+  const low = s.toLowerCase();
+  if (/(اسطنبول|إسطنبول|istanbul)/.test(low)) return 'تركيا · اسطنبول';
+  if (/(طرابزون|trabzon)/.test(low)) return 'تركيا · طرابزون';
+  if (/(انطاليا|أنطاليا|antalya)/.test(low)) return 'تركيا · أنطاليا';
+  if (/(تركيا|turkey)/.test(low)) return 'تركيا';
+  if (/(بيروت|لبنان|beirut|lebanon)/.test(low)) return 'لبنان · بيروت';
+  if (/(دبي|dubai)/.test(low)) return 'الإمارات · دبي';
+  if (/(امارات|إمارات|uae|abu dhabi|أبوظبي|ابوظبي)/.test(low)) return 'الإمارات';
+  if (/(شرم|sharm)/.test(low)) return 'مصر · شرم الشيخ';
+  if (/(قاهرة|القاهرة|cairo|مصر|egypt)/.test(low)) return 'مصر';
+  if (/(تبليسي|باتومي|جورجيا|georgia|tbilisi|batumi)/.test(low)) return 'جورجيا';
+  if (/(باكو|اذربيجان|أذربيجان|baku|azerbaijan)/.test(low)) return 'أذربيجان · باكو';
+  if (/(ارمينيا|أرمينيا|يريفان|armenia|yerevan)/.test(low)) return 'أرمينيا · يريفان';
+  if (/(ماليزيا|كوالالمبور|malaysia|kuala)/.test(low)) return 'ماليزيا';
+  if (/(ايران|إيران|مشهد|طهران|شيراز|iran|mashhad)/.test(low)) return 'إيران';
+  if (/(اربل|أربيل|erbil|سليمانية|دهوك)/.test(low)) return 'العراق · كردستان';
+  return s || 'كروبات سياحية';
 }
 
-function parseAgencyCsvToGroups(
-  csvText: string,
-  destinationLabel: string
+function isVisaSheetName(sheetName: string): boolean {
+  const low = sheetName.trim().toLowerCase();
+  return /(فيزا|فيز|تأشير|تاشير|visa|e-visa|evisa)/i.test(low);
+}
+
+function safeDocSlug(raw: string, fallback: string): string {
+  // Deterministic ASCII-safe ID (Firestore rules require ^[a-zA-Z0-9_\-]+$)
+  const ascii = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (ascii.length >= 2) return ascii.slice(0, 36);
+  // Simple deterministic hash for Arabic sheet names
+  let hash = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+  }
+  return `${fallback}_${Math.abs(hash).toString(36).slice(0, 10)}`;
+}
+
+function appendCurrency(val: string): string {
+  const v = val.trim();
+  if (!v) return '';
+  if (/[$€د.عiqdusd]/i.test(v)) return v;
+  const numeric = Number(v.replace(/,/g, ''));
+  if (!Number.isNaN(numeric) && numeric >= 10000) {
+    return `${v} د.ع`;
+  }
+  return v;
+}
+
+function parseRowsToGroups(
+  rows: string[][],
+  destinationLabel: string,
+  sheetKey: string
 ): SeededGroupItem[] {
-  const rows = parseCsvRows(csvText.replace(/^\uFEFF/, ''));
   if (rows.length < 2) return [];
 
-  // Find header row dynamically (contains فندق / hotel or تسديد / بيع)
   let headerIdx = -1;
-  for (let i = 0; i < Math.min(rows.length, 15); i += 1) {
-    const joined = rows[i].join(' ').toLowerCase();
-    if (joined.includes('فندق') || joined.includes('البيع') || joined.includes('التسديد') || joined.includes('hotel')) {
+  for (let i = 0; i < Math.min(rows.length, 20); i += 1) {
+    const joined = (rows[i] || []).join(' ').toLowerCase();
+    if (
+      joined.includes('فندق') ||
+      joined.includes('البيع') ||
+      joined.includes('التسديد') ||
+      joined.includes('مبيع') ||
+      joined.includes('hotel')
+    ) {
       headerIdx = i;
       break;
     }
   }
   const startRow = headerIdx >= 0 ? headerIdx + 1 : 0;
-
-  // Detect if file has a header mapping
   const headers = headerIdx >= 0 ? rows[headerIdx].map((h) => cleanInline(h).toLowerCase()) : [];
+
   const findCol = (keywords: string[], fallback: number) => {
     const idx = headers.findIndex((h) => keywords.some((kw) => h.includes(kw)));
     return idx >= 0 ? idx : fallback;
   };
 
-  const colFlightIdx = findCol(['تاريخ السفر', 'الطيران', 'flight'], 0);
-  const colHotelIdx = findCol(['فندق', 'hotel'], 1);
-  const colDaysIdx = findCol(['عدد الايام', 'الأيام', 'ليالي', 'days'], 2);
-  const colSellIdx = findCol(['البيع', 'المبيع', 'sell'], 3);
-  const colSettleIdx = findCol(['التسديد', 'تسديد', 'settle'], 4);
+  const colFlightIdx = findCol(['تاريخ السفر', 'الطيران', 'flight', 'الرحلة'], 0);
+  const colHotelIdx = findCol(['اسم الفندق', 'الفندق', 'فندق', 'hotel'], 1);
+  const colDaysIdx = findCol(['عدد الايام', 'الأيام', 'الليالي', 'ليالي', 'days', 'nights'], 2);
+  const colSellIdx = findCol(['البيع', 'المبيع', 'بيع', 'مبيع', 'sell'], 3);
+  const colSettleIdx = findCol(['التسديد', 'تسديد', 'net', 'settle'], 4);
   const colChildIdx = findCol(['الطفل بدون', 'طفل بدون', 'child'], 5);
   const colInfantIdx = findCol(['رضيع', 'الرضيع', 'infant'], 6);
   const colSingleIdx = findCol(['السنكل', 'سنكل', 'single'], 7);
-  const colNotesIdx = findCol(['ملاحظات', 'notes'], 8);
+  const colNotesIdx = findCol(['ملاحظات', 'ملاحظة', 'الموقع', 'notes'], 8);
 
   const dest = destinationLabel.trim() || 'كروب سياحي';
-  const destShort = dest.split('·').pop()?.trim() || dest;
-  const destSlug = slugId(destShort, 0);
+  const destShort = dest.includes('·') ? dest.split('·').pop()?.trim() || dest : dest;
+  const slug = safeDocSlug(sheetKey, 'grp');
 
   let currentFlight = '';
   const buckets: Array<{
@@ -148,21 +158,23 @@ function parseAgencyCsvToGroups(
   let current: (typeof buckets)[number] | null = null;
 
   for (let i = startRow; i < rows.length; i += 1) {
-    const r = rows[i];
+    const r = rows[i] || [];
     const joinedLine = r.join(' ');
-    // Explicitly skip Visa rows/sections
-    if (/^\s*(فيزا|تأشيرة|visa)\b/i.test(cleanInline(r[colHotelIdx] || r[0] || ''))) {
-      continue;
-    }
     if (!cleanInline(joinedLine)) continue;
 
+    // Skip obvious visa rows inside a mixed sheet
+    const firstNonEmpty = cleanInline(r[colHotelIdx] || r[0] || '');
+    if (/^(فيزا|تأشيرة|visa)\b/i.test(firstNonEmpty)) {
+      continue;
+    }
+
     const flightCell = cleanWs(r[colFlightIdx] ?? '');
-    if (flightCell && !/@/.test(flightCell)) {
+    if (flightCell && !/@/.test(flightCell) && flightCell.length > 3) {
       currentFlight = fixTypos(flightCell);
     }
 
     const hotelRaw = cleanWs(r[colHotelIdx] ?? '');
-    if (hotelRaw) {
+    if (hotelRaw && !/@/.test(hotelRaw) && !/للتثبيت الرجاء/.test(hotelRaw)) {
       if (current) buckets.push(current);
       current = {
         hotelLines: hotelRaw.split('\n').map((ln) => fixTypos(ln)),
@@ -173,32 +185,27 @@ function parseAgencyCsvToGroups(
     }
 
     const daysRaw = fixTypos(cleanInline(r[colDaysIdx] ?? ''));
-    if (current && daysRaw) {
-      current.packages.push({
-        days: daysRaw,
-        sell: cleanInline(r[colSellIdx] ?? ''),
-        settle: cleanInline(r[colSettleIdx] ?? ''),
-        childNoSvc: cleanInline(r[colChildIdx] ?? ''),
-        infant: cleanInline(r[colInfantIdx] ?? ''),
-        single: cleanInline(r[colSingleIdx] ?? ''),
-      });
+    const sellRaw = cleanInline(r[colSellIdx] ?? '');
+    const settleRaw = cleanInline(r[colSettleIdx] ?? '');
+    if (current && (daysRaw || sellRaw || settleRaw)) {
+      // Avoid duplicating a blank header-like row
+      if (daysRaw || (sellRaw && !sellRaw.includes('البيع'))) {
+        current.packages.push({
+          days: daysRaw || 'الباقة الأساسية',
+          sell: sellRaw,
+          settle: settleRaw,
+          childNoSvc: cleanInline(r[colChildIdx] ?? ''),
+          infant: cleanInline(r[colInfantIdx] ?? ''),
+          single: cleanInline(r[colSingleIdx] ?? ''),
+        });
+      }
     }
   }
   if (current) buckets.push(current);
 
   const hasArabic = (s: string) => /[\u0600-\u06FF]/.test(s);
-  const appendCurrency = (val: string) => {
-    const v = val.trim();
-    if (!v) return '';
-    // Keep USD/IQD explicit if already present; large comma integers default to IQD
-    if (/[$€د.عiqdusd]/i.test(v)) return v;
-    if (/^\d{1,3}(,\d{3})+/.test(v) && Number(v.replace(/,/g, '')) >= 10000) {
-      return `${v} د.ع`;
-    }
-    return v;
-  };
 
-  return buckets.slice(0, 60).map((b, idx) => {
+  return buckets.slice(0, 80).map((b, idx) => {
     const enParts: string[] = [];
     const arParts: string[] = [];
     for (const ln of b.hotelLines) {
@@ -213,13 +220,21 @@ function parseAgencyCsvToGroups(
     const starTxt = starMatch ? ` (${starMatch[1]})` : '';
     const title = `${destShort} — ${hotelName}${starTxt}`.slice(0, 135);
 
-    const first = b.packages[0] ?? { days: '', sell: '', settle: '', childNoSvc: '', infant: '', single: '' };
+    const first = b.packages[0] ?? {
+      days: '',
+      sell: '',
+      settle: '',
+      childNoSvc: '',
+      infant: '',
+      single: '',
+    };
+
     const extraLines: string[] = [];
     if (b.flight) {
       const compactFlight = b.flight
         .split('\n')
         .filter((l) => !/@/.test(l))
-        .slice(0, 6)
+        .slice(0, 10)
         .join(' · ');
       if (compactFlight) extraLines.push(compactFlight);
     }
@@ -243,13 +258,13 @@ function parseAgencyCsvToGroups(
     const singleDisp = first.single ? `+${appendCurrency(first.single)}`.slice(0, 78) : '';
 
     return {
-      id: `imp_${destSlug}_${String(idx + 1).padStart(2, '0')}`.slice(0, 64),
+      id: `grp_${slug}_${String(idx + 1).padStart(2, '0')}`.slice(0, 64),
       title,
       destination: dest.slice(0, 118),
       days: b.packages.length > 1 ? `عدة مدد (${b.packages.length})` : first.days.slice(0, 78),
       hotelName,
       hotelLocationUrl: '',
-      extraTours: extraLines.join('\n').slice(0, 2450),
+      extraTours: extraLines.join('\n').replace(/\S+@\S+\.\S+/g, '').trim().slice(0, 2450),
       notes: noteParts.join('\n').replace(/\S+@\S+\.\S+/g, '').trim().slice(0, 1950),
       adminCost: '',
       settlement: settleDisp,
@@ -269,32 +284,87 @@ export function GroupImportModal({
   onImport,
 }: GroupImportModalProps) {
   const { t } = useLanguage();
-  const [tab, setTab] = useState<'istanbul' | 'csv'>('istanbul');
-  const [csvText, setCsvText] = useState('');
-  const [destination, setDestination] = useState('');
+  const [tab, setTab] = useState<'workbook' | 'istanbul'>('workbook');
   const [fileName, setFileName] = useState('');
+  const [sheetPacks, setSheetPacks] = useState<ParsedSheetPack[]>([]);
+  const [selectedSheets, setSelectedSheets] = useState<Record<string, boolean>>({});
+  const [parseError, setParseError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const parsedCsv = useMemo(() => {
-    if (!csvText.trim()) return [];
-    return parseAgencyCsvToGroups(csvText, destination);
-  }, [csvText, destination]);
+  const selectedItems = useMemo(() => {
+    const all: SeededGroupItem[] = [];
+    for (const pack of sheetPacks) {
+      if (!pack.skippedAsVisa && selectedSheets[pack.sheetName]) {
+        all.push(...pack.items);
+      }
+    }
+    return all;
+  }, [selectedSheets, sheetPacks]);
 
   if (!open) return null;
 
   const handleFileChange = (file: File | null) => {
     if (!file) return;
+    setParseError('');
     setFileName(file.name);
-    if (!destination.trim()) {
-      const base = file.name.replace(/\.(csv|tsv|txt)$/i, '').replace(/[_-]+/g, ' ').trim();
-      setDestination(base);
-    }
     const reader = new FileReader();
     reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      setCsvText(text);
+      try {
+        const buffer = reader.result as ArrayBuffer;
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        const packs: ParsedSheetPack[] = [];
+        const initialSelected: Record<string, boolean> = {};
+
+        for (const sheetName of workbook.SheetNames) {
+          if (isVisaSheetName(sheetName)) {
+            packs.push({
+              sheetName,
+              destination: sheetName,
+              items: [],
+              skippedAsVisa: true,
+            });
+            continue;
+          }
+          const ws = workbook.Sheets[sheetName];
+          const aoa = XLSX.utils.sheet_to_json<string[]>(ws, {
+            header: 1,
+            defval: '',
+            raw: false,
+          });
+          const destination = normalizeSheetDestination(
+            workbook.SheetNames.length === 1
+              ? file.name.replace(/\.(xlsx|xls|csv)$/i, '')
+              : sheetName
+          );
+          const items = parseRowsToGroups(aoa, destination, sheetName);
+          packs.push({
+            sheetName,
+            destination,
+            items,
+            skippedAsVisa: false,
+          });
+          if (items.length > 0) {
+            initialSelected[sheetName] = true;
+          }
+        }
+
+        setSheetPacks(packs);
+        setSelectedSheets(initialSelected);
+        if (packs.every((p) => p.items.length === 0)) {
+          setParseError(
+            t(
+              'لم يتم العثور على صفوف فنادق مطابقة في الملف. تأكد من رفع ملف الإكسل الأصلي (.xlsx) أو ملف CSV.',
+              'No matching hotel rows found. Make sure you upload the original .xlsx Excel workbook or CSV.'
+            )
+          );
+        }
+      } catch {
+        setParseError(
+          t('تعذّر قراءة الملف. تأكد أنه بصيغة Excel (.xlsx / .xls) أو CSV.', 'Could not read file. Use .xlsx, .xls, or .csv.')
+        );
+      }
     };
-    reader.readAsText(file, 'UTF-8');
+    reader.readAsArrayBuffer(file);
   };
 
   return (
@@ -315,12 +385,12 @@ export function GroupImportModal({
             </span>
             <div>
               <h2 className="font-display text-base font-extrabold">
-                {t('استيراد الكروبات من ملف الإكسل / CSV', 'Import Groups from Excel / CSV')}
+                {t('استيراد ملف الإكسل الكامل (كل الدول)', 'Import Full Excel Workbook (All Countries)')}
               </h2>
               <p className="text-[11px] text-white/75">
                 {t(
-                  'تُحفظ أسعار التسديد بشكل مخفي للإدارة والشركات المعتمدة فقط — وتُهمل صفوف الفيزا تلقائياً.',
-                  'Settlement prices stay hidden for admins and approved partners only — visa rows are skipped.'
+                  'يقرأ كل أوراق ملف الإكسل (اسطنبول، بيروت، دبي...)، يرتب كل دولة وحدها، ويهمل الفيزا تلقائياً.',
+                  'Reads all Excel sheets (Istanbul, Beirut, Dubai...), separates every country, and skips Visa tabs.'
                 )}
               </p>
             </div>
@@ -340,6 +410,18 @@ export function GroupImportModal({
           <div className="inline-flex rounded-xl bg-slate-200/70 p-1 dark:bg-slate-800">
             <button
               type="button"
+              onClick={() => setTab('workbook')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-bold transition ${
+                tab === 'workbook'
+                  ? 'bg-white text-[#082653] shadow-xs dark:bg-[#101c30] dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>{t('رفع ملف الإكسل (.xlsx) بكل الدول', 'Upload Full .xlsx Workbook')}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('istanbul')}
               className={`cursor-pointer rounded-lg px-4 py-1.5 text-xs font-bold transition ${
                 tab === 'istanbul'
@@ -348,39 +430,127 @@ export function GroupImportModal({
               }`}
             >
               {t(
-                `باقة اسطنبول الجاهزة (${ISTANBUL_GROUPS_SEED.length})`,
-                `Istanbul Sheet (${ISTANBUL_GROUPS_SEED.length})`
+                `اسطنبول الجاهزة (${ISTANBUL_GROUPS_SEED.length})`,
+                `Istanbul Ready (${ISTANBUL_GROUPS_SEED.length})`
               )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('csv')}
-              className={`cursor-pointer rounded-lg px-4 py-1.5 text-xs font-bold transition ${
-                tab === 'csv'
-                  ? 'bg-white text-[#082653] shadow-xs dark:bg-[#101c30] dark:text-white'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              {t('رفع CSV لدولة أخرى', 'Upload Another Country CSV')}
             </button>
           </div>
         </div>
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {tab === 'istanbul' ? (
+          {tab === 'workbook' ? (
+            <div className="space-y-4">
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                className="hidden"
+                onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center transition hover:border-[#082653]/50 hover:bg-slate-100/70 dark:border-slate-700 dark:bg-slate-900/50 dark:hover:border-sky-400/50"
+              >
+                <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#082653]/10 text-[#082653] dark:bg-sky-900/40 dark:text-sky-300">
+                  <Upload className="h-6 w-6" />
+                </span>
+                <div className="text-sm font-extrabold text-[#082653] dark:text-white">
+                  {fileName || t('اضغط لاختيار ملف الإكسل الأصلي (.xlsx) أو CSV', 'Click to pick your original .xlsx Excel or CSV file')}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {t(
+                    'ارفع ملف الإكسل الأصلي كامل (مو بس CSV) حتى يستخرج كل الدول دفعة وحدة: اسطنبول، بيروت، دبي، والباقي.',
+                    'Upload the original .xlsx workbook (not just CSV) so all country tabs import at once.'
+                  )}
+                </div>
+              </button>
+
+              {parseError ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                  {parseError}
+                </div>
+              ) : null}
+
+              {sheetPacks.length > 0 ? (
+                <div className="space-y-2.5">
+                  <div className="text-xs font-extrabold text-[#082653] dark:text-white">
+                    {t(
+                      `الأقسام المكتشفة داخل الملف (${sheetPacks.length}):`,
+                      `Detected sheets in workbook (${sheetPacks.length}):`
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {sheetPacks.map((pack) => {
+                      if (pack.skippedAsVisa) {
+                        return (
+                          <div
+                            key={pack.sheetName}
+                            className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-100/70 px-3.5 py-2.5 text-xs text-slate-400 line-through dark:border-slate-800 dark:bg-slate-900/60"
+                          >
+                            <span>{pack.sheetName}</span>
+                            <span className="no-underline text-[10px] font-bold">
+                              {t('تم تجاهل الفيزا', 'Visa ignored')}
+                            </span>
+                          </div>
+                        );
+                      }
+                      const checked = Boolean(selectedSheets[pack.sheetName]);
+                      return (
+                        <label
+                          key={pack.sheetName}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition ${
+                            checked && pack.items.length > 0
+                              ? 'border-emerald-300 bg-emerald-50/60 dark:border-emerald-800 dark:bg-emerald-950/30'
+                              : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900/40'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={pack.items.length === 0}
+                              onChange={(e) =>
+                                setSelectedSheets((prev) => ({
+                                  ...prev,
+                                  [pack.sheetName]: e.target.checked,
+                                }))
+                              }
+                              className="h-4 w-4 rounded accent-[#082653]"
+                            />
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-extrabold text-[#082653] dark:text-white">
+                                {pack.destination}
+                              </div>
+                              <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                                {t(`ورقة: ${pack.sheetName}`, `Sheet: ${pack.sheetName}`)}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="tabular-nums shrink-0 rounded-lg bg-white px-2 py-1 text-[11px] font-extrabold text-[#082653] shadow-2xs dark:bg-slate-800 dark:text-sky-300">
+                            {pack.items.length}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : (
             <>
               <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs leading-6 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
                 <div>
                   {t(
-                    'تم تنظيف وترتيب الـ 36 فندقاً بالكامل من الملف الذي أرسلته (طيران فلاي بغداد IF-IST · كل مدد 4 إلى 15 يوم · أسعار المبيع والتسديد والسنكل والرضيع بالدينار · مع حذف إيميل المورّد الداخلي). اضغط زر الاستيراد لإضافتها كلها دفعة واحدة بدون تكرار.',
-                    'All 36 hotels from your uploaded sheet are cleaned and ready (Fly Baghdad IF-IST · 4–15 day options · exact IQD selling, settlement, single & infant rates · internal supplier email removed). Click Import to add them all at once.'
+                    'الـ 36 فندقاً الجاهزة لإسطنبول من الملف السابق (فقط ورقة اسطنبول وصلتني سابقاً بصيغة CSV — لإضافة بيروت ودبي وباقي الدول استخدم التبويب الأول وارفع ملف الإكسل الأصلي .xlsx).',
+                    'The 36 ready Istanbul hotels from your previous CSV upload (to add Beirut, Dubai & all other countries, switch to the first tab and upload the original .xlsx workbook).'
                   )}
                 </div>
               </div>
 
-              <div className="max-h-80 overflow-auto rounded-xl border border-slate-200 dark:border-slate-700">
+              <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 dark:border-slate-700">
                 <table className="w-full text-start text-xs">
                   <thead className="sticky top-0 bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                     <tr>
@@ -413,85 +583,6 @@ export function GroupImportModal({
                 </table>
               </div>
             </>
-          ) : (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    {t('اسم الدولة / الوجهة', 'Country / Destination')}
-                  </label>
-                  <input
-                    type="text"
-                    value={destination}
-                    onChange={(e) => setDestination(e.target.value)}
-                    placeholder={t('مثلاً: جورجيا · تبليسي', 'e.g., Georgia · Tbilisi')}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#5479ac] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-600 dark:text-slate-300">
-                    {t('اختيار ملف CSV من الجهاز', 'Choose CSV File')}
-                  </label>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".csv,text/csv"
-                    className="hidden"
-                    onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-xs font-bold text-[#082653] transition hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-sky-300"
-                  >
-                    <Upload className="h-4 w-4" />
-                    <span className="truncate">
-                      {fileName || t('اضغط لاختيار ملف .csv', 'Click to choose .csv file')}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {parsedCsv.length > 0 ? (
-                <div className="space-y-2">
-                  <div className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
-                    {t(
-                      `تم استخراج ${parsedCsv.length} فندق/كروب بنجاح (جاهز للاستيراد):`,
-                      `Extracted ${parsedCsv.length} groups (ready to import):`
-                    )}
-                  </div>
-                  <div className="max-h-56 overflow-auto rounded-xl border border-slate-200 dark:border-slate-700">
-                    <table className="w-full text-start text-xs">
-                      <thead className="sticky top-0 bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        <tr>
-                          <th className="px-3 py-1.5 text-start">#</th>
-                          <th className="px-3 py-1.5 text-start">{t('العنوان', 'Title')}</th>
-                          <th className="px-3 py-1.5 text-start">{t('تسديد', 'Settlement')}</th>
-                          <th className="px-3 py-1.5 text-start">{t('مبيع', 'Selling')}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {parsedCsv.map((item, idx) => (
-                          <tr key={item.id} className="text-slate-700 dark:text-slate-200">
-                            <td className="tabular-nums px-3 py-1.5 text-slate-400">{idx + 1}</td>
-                            <td className="px-3 py-1.5 font-bold">{item.title}</td>
-                            <td dir="ltr" className="tabular-nums px-3 py-1.5">{item.settlement || '—'}</td>
-                            <td dir="ltr" className="tabular-nums px-3 py-1.5">{item.selling || '—'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-                  {t(
-                    'من ملف الإكسل أو Google Sheets احفظ ورقة كل دولة بصيغة CSV وارفعها هنا لتُضاف كلها تلقائياً.',
-                    'Export each country tab from Excel or Google Sheets as CSV and upload it here to import all packages automatically.'
-                  )}
-                </div>
-              )}
-            </div>
           )}
         </div>
 
@@ -525,15 +616,15 @@ export function GroupImportModal({
           ) : (
             <button
               type="button"
-              disabled={importing || parsedCsv.length === 0}
-              onClick={() => void onImport(parsedCsv)}
+              disabled={importing || selectedItems.length === 0}
+              onClick={() => void onImport(selectedItems)}
               className="brand-primary-bg inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-extrabold text-white transition hover:opacity-90 disabled:opacity-50"
             >
               <Upload className="h-4 w-4" />
               <span>
                 {importing
                   ? t('جارٍ الاستيراد...', 'Importing...')
-                  : t(`استيراد ${parsedCsv.length} كروب`, `Import ${parsedCsv.length} Groups`)}
+                  : t(`استيراد ${selectedItems.length} كروب من كل الدول المختارة`, `Import ${selectedItems.length} Groups`)}
               </span>
             </button>
           )}

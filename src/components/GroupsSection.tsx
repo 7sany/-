@@ -71,19 +71,41 @@ export function GroupsSection({
 }: GroupsSectionProps) {
   const { lang, t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
+  const [destinationTab, setDestinationTab] = useState<string>('ALL');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const accentTextColor = getContrastingTextColor(branding.accentColor);
 
+  const destinationTabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const g of groups) {
+      const dest = (g.destination || '').trim();
+      if (!dest) continue;
+      counts.set(dest, (counts.get(dest) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ar'));
+  }, [groups]);
+
+  const activeDestTab =
+    destinationTab !== 'ALL' && destinationTabs.some((d) => d.name === destinationTab)
+      ? destinationTab
+      : 'ALL';
+
   const filteredGroups = useMemo(() => {
+    const base =
+      activeDestTab === 'ALL'
+        ? groups
+        : groups.filter((g) => (g.destination || '').trim() === activeDestTab);
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return groups;
-    return groups.filter((g) =>
+    if (!q) return base;
+    return base.filter((g) =>
       [g.title, g.destination, g.days, g.hotelName, g.extraTours, g.notes]
         .join(' ')
         .toLowerCase()
         .includes(q)
     );
-  }, [groups, searchQuery]);
+  }, [activeDestTab, groups, searchQuery]);
 
   const fmt = (raw: string, fallback = '—') =>
     formatPriceForDisplay(raw, currencyMode, companyInfo.exchangeRate, fallback, lang);
@@ -224,6 +246,45 @@ export function GroupsSection({
         ) : null}
       </div>
 
+      {/* Country / Destination Tabs */}
+      {destinationTabs.length > 0 ? (
+        <div
+          role="tablist"
+          aria-label={t('الدول والوجهات', 'Countries & Destinations')}
+          className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs dark:border-slate-800 dark:bg-[#101c30]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeDestTab === 'ALL'}
+            onClick={() => setDestinationTab('ALL')}
+            className={`cursor-pointer whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+              activeDestTab === 'ALL'
+                ? 'brand-primary-bg text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            {t(`الكل (${groups.length})`, `All (${groups.length})`)}
+          </button>
+          {destinationTabs.map((d) => (
+            <button
+              key={d.name}
+              type="button"
+              role="tab"
+              aria-selected={activeDestTab === d.name}
+              onClick={() => setDestinationTab(d.name)}
+              className={`cursor-pointer whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-extrabold transition ${
+                activeDestTab === d.name
+                  ? 'brand-primary-bg text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              {d.name} ({d.count})
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {/* Groups Cards */}
       {loading ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -245,14 +306,32 @@ export function GroupsSection({
               : t('لا توجد كروبات سياحية مضافة حالياً.', 'No tour groups added yet.')}
           </p>
           {isAdmin && !searchQuery.trim() ? (
-            <button
-              type="button"
-              onClick={onAddGroup}
-              className="brand-primary-bg mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-bold text-white transition hover:opacity-90"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{t('إضافة أول كروب سياحي', 'Add first tour group')}</span>
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {onOpenImport ? (
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold transition hover:opacity-90"
+                  style={{ backgroundColor: branding.accentColor, color: accentTextColor }}
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>
+                    {t(
+                      'استيراد ملف الإكسل / باقة اسطنبول (36 فندق)',
+                      'Import Excel / Istanbul Pack (36 hotels)'
+                    )}
+                  </span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={onAddGroup}
+                className="brand-primary-bg inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-bold text-white transition hover:opacity-90"
+              >
+                <Plus className="h-4 w-4" />
+                <span>{t('إضافة كروب يدوياً', 'Add group manually')}</span>
+              </button>
+            </div>
           ) : null}
         </div>
       ) : (
